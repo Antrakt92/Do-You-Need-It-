@@ -25,7 +25,8 @@ Compare dungeon and raid gear drops with the looter's equipped items, review rec
 
 For **Retail / Midnight 12.1.5** and the separate **Forever 1.60.1 beta** build
 (Interface 16001). Retail and Forever update independently. Existing settings
-and loot history carry forward. The screenshots below show the released Retail interface.
+and loot history carry forward. The screenshots below show the Retail interface
+from version 1.0.0, before the move to the shared Antrakt Fonts collection.
 
 <p align="center">
   <a href="#installation">Install</a>
@@ -57,11 +58,12 @@ and loot history carry forward. The screenshots below show the released Retail i
 
 ## Installation
 
-Install through [CurseForge](https://www.curseforge.com/wow/addons/do-you-need-it)
-or download the packaged addon ZIP for your client from GitHub Releases.
+Install through the [CurseForge app](https://www.curseforge.com/wow/addons/do-you-need-it)
+or use the download link for your client below. For a manual Retail install
+from GitHub, select the packaged addon ZIP under **Assets**. For a manual
+Forever install, download the newest beta file from the Forever list on CurseForge.
 Extract the `DoYouNeedIt` folder into your client's `Interface/AddOns` folder,
-then restart WoW or reload the interface. Use the addon archive under **Assets**,
-rather than GitHub's automatic source-code ZIP.
+then restart WoW or reload the interface.
 
 | Client | Download | Release history |
 |---|---|---|
@@ -112,7 +114,7 @@ Other Classic branches are not supported by this package. See the
 | Status | Meaning |
 |---|---|
 | **Yes** | A trade timer was detected. |
-| **Likely** | Bind-on-equip/use gear, or personal loot whose item level is no higher than the looter's inspected gear in the same slot. |
+| **Likely** | Bind-on-equip/use gear. On Retail, this also covers personal loot whose item level is no higher than the looter's inspected gear in the same slot. |
 | **Check with looter** | Ask the player who received the item whether they can trade it; the addon has no confirmation. |
 | **No** | A transfer restriction was detected. |
 
@@ -139,7 +141,11 @@ Open the gear button or `/dyni settings` to change whispers, language, font, and
 
 Auto-whisper is **off by default**. If enabled, it waits 10 seconds by default; the delay can be set from 3 to 30 seconds. A pending whisper is cancelled when you ask manually, clear the current rows, disable auto-whisper, or the looter leaves the group.
 
-> **Shared fonts:** Get the additional collection from [Antrakt Fonts on CurseForge](https://www.curseforge.com/wow/addons/antrakt-fonts), choosing the matching Retail or Forever build. DoYouNeedIt also works with its embedded multilingual baseline and keeps your saved font choices.
+New CurseForge files list [Antrakt Fonts](https://www.curseforge.com/wow/addons/antrakt-fonts)
+as a required installation dependency. The app can install it alongside
+Do You Need It? when a matching build is available for your client and release
+channel. For a manual install, download the matching Retail or Forever font
+package separately if you want more fonts.
 
 The standard whisper follows the selected addon language. Custom messages stay as written; Reset restores the standard message for the current language. Hovering a language previews the text without changing outgoing messages.
 
