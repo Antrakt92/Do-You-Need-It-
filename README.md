@@ -23,7 +23,7 @@
 
 Compare dungeon and raid gear drops with the looter's equipped items, review recent loot, and use **Ask** to send a whisper. Automatic whispers are optional and off by default.
 
-For **Retail / Midnight 12.1.5** and the separate **Forever 1.60.1 beta** build
+For **Retail / Midnight 12.1.7** and the separate **Forever 1.60.1 beta** build
 (Interface 16001). Retail and Forever update independently. Existing settings
 and loot history carry forward. The screenshots below show the Retail interface
 from version 1.0.0, before the move to the shared Antrakt Fonts collection.
@@ -77,7 +77,7 @@ Type `/dyni` to open the window. Click **Demo** to preview sample gear, then
 saved to history.
 
 For troubleshooting, `/dyni status` shows the build; the current Retail build
-reports `build=1.2.2`.
+reports `build=1.2.3`.
 
 ### Forever beta
 

@@ -95,7 +95,7 @@ do
     check(#h.sentMessages == 0, "demo and restricted metadata cannot send")
 end
 
-for _, identity in ipairs({ { 120105, 1 }, { 16001, 2 }, { 16001, 18 } }) do
+for _, identity in ipairs({ { 120107, 1 }, { 16001, 2 }, { 16001, 18 } }) do
     local h = Harness.new({ flavor = "forever" })
     h.env.GetBuildInfo = function() return "", "", "", identity[1] end
     h.env.WOW_PROJECT_ID = identity[2]

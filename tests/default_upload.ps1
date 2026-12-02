@@ -31,7 +31,7 @@ try {
         throw "CurseForge upload dry run used unexpected release type: $($uploadDryRun.Metadata.releaseType)"
     }
     $actualGameVersionNames = @($uploadDryRun.Metadata.gameVersionNames)
-    $expectedGameVersionNames = @("12.1.5")
+    $expectedGameVersionNames = @("12.1.7")
     if (($actualGameVersionNames -join ',') -ne ($expectedGameVersionNames -join ',')) {
         throw "CurseForge upload dry run used unexpected game versions: $($actualGameVersionNames -join ', ')"
     }

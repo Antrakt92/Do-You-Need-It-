@@ -1,10 +1,10 @@
-## Interface: 120105
+## Interface: 120107
 ## Title: Do You Need It?
 ## Category: Antrakt92
 ## Group: DoYouNeedIt
 ## Notes: Shows likely-tradeable gear drops and helps ask group members if they need them.
 ## Author: Antrakt92
-## Version: 1.2.2
+## Version: 1.2.3
 ## IconTexture: Interface\AddOns\DoYouNeedIt\media\icon.png
 ## OptionalDeps: AntraktFonts
 ## SavedVariables: DoYouNeedItDB DoYouNeedItSelfTest

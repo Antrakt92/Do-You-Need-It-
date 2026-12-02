@@ -1,6 +1,6 @@
 local Core = {}
 
-Core.VERSION = "1.2.2"
+Core.VERSION = "1.2.3"
 Core.flavor = "retail"
 
 local GLYPH_LATIN = "LATIN"
