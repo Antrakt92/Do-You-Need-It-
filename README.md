@@ -24,7 +24,9 @@
 Compare dungeon and raid gear drops with the looter's equipped items, review recent loot, and use **Ask** to send a whisper. Automatic whispers are optional and off by default.
 
 For **Retail / Midnight 12.1.7** and the separate **Forever 1.60.1 beta** build
-(Interface 16001). Retail and Forever update independently. Existing settings
+(Interface 16001). The Retail build runs in standard Midnight, including
+Timewalking dungeons and raids. Talebound has its own progression and rewards.
+Retail and Forever update independently. Existing settings
 and loot history carry forward. The screenshots below show the Retail interface
 from version 1.0.0, before the move to the shared Antrakt Fonts collection.
 

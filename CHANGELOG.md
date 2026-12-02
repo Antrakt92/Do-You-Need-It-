@@ -2,7 +2,8 @@
 
 ## 1.2.3 - 02-Dec-2026 — Retail 12.1.7
 
-- Update Retail compatibility for Midnight 12.1.7.
+- Update Retail compatibility for Midnight 12.1.7 and limit the Retail build to standard Midnight.
+- Keep bonus rewards outside group dungeons and raids from changing earlier loot records.
 - Improve font fallback for loot text and validate shared font data before applying it.
 - Keep shared-font help available after its window closes.
 

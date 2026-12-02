@@ -4378,18 +4378,19 @@ function Addon.HandleResolvedLoot(looter, itemLink, context, source)
 
     context = type(context) == "table" and context or BuildDropContext(false)
     context.source = source or context.source
-    if context.lootSource == "bonus_roll"
-        and (Addon.UpgradeTrackedLootToBonus(looter, itemLink, context, source)
-            or Addon.UpgradePendingLootToBonus(looter, itemLink, context, source))
-    then
-        return
-    end
     if context.isGroupInstance ~= true then
         RecordDiagnostic("ignored_loot_context", {
             itemLink = itemLink,
             looter = looter,
             source = source or "unknown",
         })
+        return
+    end
+
+    if context.lootSource == "bonus_roll"
+        and (Addon.UpgradeTrackedLootToBonus(looter, itemLink, context, source)
+            or Addon.UpgradePendingLootToBonus(looter, itemLink, context, source))
+    then
         return
     end
 

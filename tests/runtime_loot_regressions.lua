@@ -543,6 +543,32 @@ function tests.pendingEncounterDetailSurvivesLaterChatGeneric()
     equal(h.env.DoYouNeedItDB.sessionAllRows[1].itemLink, full, "later chat generic cannot downgrade pending encounter detail")
 end
 
+function tests.outsideGroupInstanceBonusCannotRewriteRecentLoot()
+    for _, instanceType in ipairs({ "none", "scenario" }) do
+        for _, cached in ipairs({ true, false }) do
+            local h = fresh(false)
+            local original = "|cffa335ee|Hitem:29051:::::::::::::|h[Timewalking Drop]|h|r"
+            local unrelated = "|cffa335ee|Hitem:29051::::::::::::1:9999:|h[Other Reward]|h|r"
+            h:addItem(29051, { name = "Timewalking Drop", cacheLoaded = cached })
+            h.instanceName = "Waycrest Manor"
+            h:fire("PLAYER_ENTERING_WORLD")
+            h:fire("ENCOUNTER_START", 123, "Timewalking Boss")
+            h:fireLoot("Otherplayer", original)
+
+            -- Loot can arrive before PLAYER_ENTERING_WORLD refreshes the old instance name.
+            h.instanceType = instanceType
+            h:fireBonusLoot("Otherplayer", unrelated)
+            h.items[29051].cacheLoaded = true
+            h:runTimers(0, 30)
+
+            local rows = h.env.DoYouNeedItDB.sessionAllRows
+            equal(#rows, 1, "only the Timewalking drop is recorded")
+            equal(rows[1].itemLink, original, "out-of-context bonus cannot replace the Timewalking link")
+            equal(rows[1].lootSource, nil, "out-of-context bonus cannot change the loot source")
+        end
+    end
+end
+
 function tests.bonusLinkSurvivesAllSourceOrders()
     local generic = "|cffa335ee|Hitem:29050:::::::::::::|h[Generic Drop]|h|r"
     local detailed = "|cffa335ee|Hitem:29050::::::::::::1:9999:|h[Detailed Drop]|h|r"

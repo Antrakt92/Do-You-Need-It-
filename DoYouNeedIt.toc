@@ -1,4 +1,5 @@
 ## Interface: 120107
+## AllowLoadGameType: standard
 ## Title: Do You Need It?
 ## Category: Antrakt92
 ## Group: DoYouNeedIt
