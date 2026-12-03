@@ -3,7 +3,6 @@ local Core = _G.DoYouNeedItCore
 
 local Addon = {
     name = addonName or "DoYouNeedIt",
-    rows = {},
     rowFrames = {},
     inspectQueue = {},
     inspectActive = nil,
@@ -1010,6 +1009,41 @@ local function IsRowStillTracked(row)
     return false
 end
 
+-- Full and Ask-only lists can share a row. Visitors may update rows in place.
+function Addon.ForEachTrackedLootRow(visit)
+    local state = Addon.state
+    if type(state) ~= "table" then
+        return
+    end
+    local seen = {}
+    local function visitList(rows)
+        if type(rows) ~= "table" then
+            return
+        end
+        for index = 1, #rows do
+            local row = rows[index]
+            if type(row) == "table" and not seen[row] then
+                seen[row] = true
+                visit(row)
+            end
+        end
+    end
+    visitList(state.currentRows)
+    visitList(state.allRows)
+    visitList(state.sessionRows)
+    visitList(state.sessionAllRows)
+    local history = state.history
+    if type(history) == "table" then
+        for index = 1, #history do
+            local group = history[index]
+            if type(group) == "table" then
+                visitList(group.rows)
+                visitList(group.allRows)
+            end
+        end
+    end
+end
+
 local function ResolveUnitMatchingRequest(request, preferredUnit)
     if type(request) ~= "table" then
         return nil
@@ -1210,9 +1244,8 @@ function Addon.ScheduleChallengeHistoryFinalize(reason, rearms)
     end
 
     rearms = tonumber(rearms) or 0
-    local token = { rearms = rearms }
+    local token = {}
     Addon.challengeFinalizeToken = token
-    Addon.challengeFinalizeRearms = rearms
     C_Timer.After(Addon.challengeLootFinalizeDelay, function()
         if Addon.challengeFinalizeToken ~= token then
             return
@@ -1223,23 +1256,20 @@ function Addon.ScheduleChallengeHistoryFinalize(reason, rearms)
         -- then close only a run that actually owns loot rows.
         Addon.DrainCompletablePendingLoot()
         if Addon.HasCurrentLootRows() then
-            Addon.challengeFinalizeRearms = nil
             RecordDiagnostic("challenge_history_complete", {
                 reason = reason or "challenge_completed",
             })
             Addon.CompleteCurrentGroup(Addon.currentEncounterName)
         elseif Addon.IsRecentChallengeCompletion() then
-            if (token.rearms or 0) >= 3 then
-                Addon.challengeFinalizeRearms = nil
+            if rearms >= 3 then
                 RecordDiagnostic("challenge_history_empty", {
                     reason = reason or "challenge_completed",
-                    rearms = token.rearms or 0,
+                    rearms = rearms,
                 })
                 return
             end
-            Addon.ScheduleChallengeHistoryFinalize(reason, (token.rearms or 0) + 1)
+            Addon.ScheduleChallengeHistoryFinalize(reason, rearms + 1)
         else
-            Addon.challengeFinalizeRearms = nil
             RecordDiagnostic("challenge_history_empty", {
                 reason = reason or "challenge_completed",
             })
@@ -1831,7 +1861,7 @@ function Addon.RebuildEquipmentScanQueue(source)
     return #queue
 end
 
-local function QueueEquipmentScan(source, quiet)
+local function QueueEquipmentScan(source)
     if not Addon.state then
         return 0
     end
@@ -1912,8 +1942,7 @@ local function RowsForSelectedView()
         end
         return unifiedRows(group.allRows, group.rows)
     end
-    local hasLiveCurrentRows = #(Addon.state.currentRows or {}) > 0 or #(Addon.state.allRows or {}) > 0
-    if Addon.selectedView == "current" and not hasLiveCurrentRows then
+    if Addon.selectedView == "current" and not Addon.HasCurrentLootRows() then
         local group = Addon.currentHistoryFallbackGroup
         if group then
             return unifiedRows(group.allRows, group.rows)
@@ -2782,41 +2811,21 @@ function Addon.CancelPendingAutoForDeparted(departed)
     if not next(departedFull) then
         return
     end
-    local cancelled, changed = {}, false
-    local function cancelList(list)
-        if type(list) ~= "table" then
+    local cancelled = {}
+    Addon.ForEachTrackedLootRow(function(row)
+        if row.pendingAutoWhisper ~= true and row.statusKey ~= "auto_pending" then
             return
         end
-        for index = 1, #list do
-            local row = list[index]
-            local rowShort = type(row) == "table" and shortName(row.looter) or nil
-            local rowLooter = type(row) == "table" and row.looter or nil
-            if type(row) == "table" and not cancelled[row]
-                and (row.pendingAutoWhisper == true or row.statusKey == "auto_pending")
-                and ((type(rowLooter) == "string" and departedFull[rowLooter] == true)
-                    or (rowShort ~= nil and departedShort[rowShort] == true
-                        and (rowLooter == rowShort or departedFull[rowShort] == true))) then
-                CancelPendingAuto(row)
-                cancelled[row] = true
-                changed = true
-            end
+        local looter = row.looter
+        local short = shortName(looter)
+        if (type(looter) == "string" and departedFull[looter] == true)
+            or (short ~= nil and departedShort[short] == true
+                and (looter == short or departedFull[short] == true)) then
+            CancelPendingAuto(row)
+            cancelled[row] = true
         end
-    end
-    local state = Addon.state
-    cancelList(state.currentRows)
-    cancelList(state.allRows)
-    cancelList(state.sessionRows)
-    cancelList(state.sessionAllRows)
-    if type(state.history) == "table" then
-        for index = 1, #state.history do
-            local group = state.history[index]
-            if type(group) == "table" then
-                cancelList(group.rows)
-                cancelList(group.allRows)
-            end
-        end
-    end
-    if changed then
+    end)
+    if next(cancelled) then
         -- Evict cancelled rows from the auto queue like CancelAllPendingAuto
         -- does, but keep survivors dispatchable.
         if type(Addon.autoWhisperQueue) == "table" then
@@ -2852,41 +2861,33 @@ function Addon.FindTrackedLootRowMatching(looter, matches)
     if type(Addon.state) ~= "table" or type(looter) ~= "string" or type(matches) ~= "function" then
         return nil
     end
-    local state = Addon.state
-    local lists = {
-        state.allRows,
-        state.currentRows,
-        state.sessionAllRows,
-        state.sessionRows,
-    }
-    for listIndex = 1, #lists do
-        local list = lists[listIndex]
-        if type(list) == "table" then
-            for rowIndex = #list, 1, -1 do
-                local row = list[rowIndex]
-                if type(row) == "table" and row.looter == looter and matches(row) then
-                    return row
+    local function findInLists(lists)
+        for listIndex = 1, #lists do
+            local list = lists[listIndex]
+            if type(list) == "table" then
+                for rowIndex = #list, 1, -1 do
+                    local row = list[rowIndex]
+                    if type(row) == "table" and row.looter == looter and matches(row) then
+                        return row
+                    end
                 end
             end
         end
     end
 
+    local state = Addon.state
+    local row = findInLists({ state.allRows, state.currentRows, state.sessionAllRows, state.sessionRows })
+    if row then
+        return row
+    end
     local history = state.history
     if type(history) == "table" then
         for groupIndex = 1, #history do
             local group = history[groupIndex]
             if type(group) == "table" then
-                local historyLists = { group.allRows, group.rows }
-                for listIndex = 1, #historyLists do
-                    local list = historyLists[listIndex]
-                    if type(list) == "table" then
-                        for rowIndex = #list, 1, -1 do
-                            local row = list[rowIndex]
-                            if type(row) == "table" and row.looter == looter and matches(row) then
-                                return row
-                            end
-                        end
-                    end
+                row = findInLists({ group.allRows, group.rows })
+                if row then
+                    return row
                 end
             end
         end
@@ -3576,43 +3577,15 @@ CancelActiveInspectRequest = function(reason, requeueScan)
 end
 
 local function ClearInspectWorkRows()
-    local seen = {}
-    local function clearList(list)
-        if type(list) ~= "table" then
-            return
+    Addon.ForEachTrackedLootRow(function(row)
+        row.inspectPending = false
+        row.inspectToken = nil
+        row.inspectRetryCount = nil
+        row.rangeParked = nil
+        if row.equippedText == EQUIPPED_PENDING then
+            row.equippedText = UNKNOWN_EQUIPPED
         end
-        for index = 1, #list do
-            local row = list[index]
-            if type(row) == "table" and not seen[row] then
-                seen[row] = true
-                row.inspectPending = false
-                row.inspectToken = nil
-                row.inspectRetryCount = nil
-                row.rangeParked = nil
-                if row.equippedText == EQUIPPED_PENDING then
-                    row.equippedText = UNKNOWN_EQUIPPED
-                end
-            end
-        end
-    end
-
-    if type(Addon.state) ~= "table" then
-        return
-    end
-    clearList(Addon.state.currentRows)
-    clearList(Addon.state.allRows)
-    clearList(Addon.state.sessionRows)
-    clearList(Addon.state.sessionAllRows)
-    local history = Addon.state.history
-    if type(history) == "table" then
-        for index = 1, #history do
-            local group = history[index]
-            if type(group) == "table" then
-                clearList(group.rows)
-                clearList(group.allRows)
-            end
-        end
-    end
+    end)
 end
 
 local function CancelAllInspectWork()
@@ -4537,7 +4510,7 @@ function Addon.HandleEncounterLootReceived(encounterID, itemID, itemLink, quanti
 end
 
 function Addon.CompleteCurrentGroup(encounterName)
-    if not Addon.state or (#Addon.state.currentRows == 0 and #(Addon.state.allRows or {}) == 0) then
+    if not Addon.HasCurrentLootRows() then
         return
     end
     local reading = Addon.CaptureReadingPosition()
@@ -5122,9 +5095,9 @@ function Addon.CreateDeveloperLinks(frame)
         button:SetScript("OnClick", function() Addon.ShowDeveloperLink(url) end)
         return button
     end
-    Addon.supportButton = create("DoYouNeedItSupportButton", frame.title, 4,
+    local supportButton = create("DoYouNeedItSupportButton", frame.title, 4,
         "https://ko-fi.com/antrakt92", "Support development", "Interface\\COMMON\\friendship-heart")
-    Addon.feedbackButton = create("DoYouNeedItFeedbackButton", Addon.supportButton, 2,
+    create("DoYouNeedItFeedbackButton", supportButton, 2,
         "https://github.com/Antrakt92/Do-You-Need-It-/issues", "Report a bug or suggest a feature",
         nil, "transmog-icon-chat")
 end
@@ -6709,34 +6682,9 @@ local function CancelAllPendingAuto(cancelManual)
     -- Drop queued automatic rows with the flags below; an armed pump then
     -- finds an empty queue and stops by itself.
     Addon.autoWhisperQueue = {}
-    local seen = {}
-    local function cancelList(list)
-        if type(list) ~= "table" then
-            return
-        end
-        for index = 1, #list do
-            local row = list[index]
-            if type(row) == "table" and not seen[row] then
-                seen[row] = true
-                CancelPendingAuto(row, cancelManual)
-            end
-        end
-    end
-
-    cancelList(Addon.state.currentRows)
-    cancelList(Addon.state.allRows)
-    cancelList(Addon.state.sessionRows)
-    cancelList(Addon.state.sessionAllRows)
-    local history = Addon.state.history
-    if type(history) == "table" then
-        for index = 1, #history do
-            local group = history[index]
-            if type(group) == "table" then
-                cancelList(group.rows)
-                cancelList(group.allRows)
-            end
-        end
-    end
+    Addon.ForEachTrackedLootRow(function(row)
+        CancelPendingAuto(row, cancelManual)
+    end)
 end
 
 SetAutoWhisper = function(enabled)
@@ -7062,7 +7010,7 @@ function Addon.RunSelfTest(mode)
     -- branch uses, only the source tag is honest about the caller. Queued
     -- only — completion lands async in diagnostics (see /dyni diag), so the
     -- report records the queued depth; cache/pending above stay pre-kick.
-    local scanKickQueued = QueueEquipmentScan("selftest", false)
+    local scanKickQueued = QueueEquipmentScan("selftest")
     local finishedAt = CleanNumber(Now()) or 0
 
     local report = {
@@ -7418,7 +7366,7 @@ local function HandleSlash(message)
         CreateUI()
         AddTestRow()
     elseif command == "scan" then
-        QueueEquipmentScan("manual", false)
+        QueueEquipmentScan("manual")
     elseif command == "debug" then
         rest = string.lower(rest or "")
         if rest == "on" then
@@ -7530,7 +7478,6 @@ local function Initialize()
     Addon.fastWhisperStreak = 0
     Addon.autoWhisperQueue = {}
     Addon.autoWhisperPumpScheduled = false
-    Addon.autoWhisperLastDispatchAt = nil
     Addon.currentHistoryFallbackGroup = nil
     Addon.challengeCompletedAt = nil
     Addon.challengeFinalizeToken = nil
@@ -7561,7 +7508,7 @@ local function Initialize()
 
     SLASH_DOYOUNEEDIT1 = "/dyni"
     SlashCmdList.DOYOUNEEDIT = HandleSlash
-    QueueEquipmentScan("addon_loaded", true)
+    QueueEquipmentScan("addon_loaded")
 end
 
 local eventFrame = CreateFrame("Frame")
@@ -7593,7 +7540,7 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         Addon.StopWindowResize()
         Addon.SaveWindowSize()
         Addon.SaveWindowPosition()
-        if Addon.state and (#Addon.state.currentRows > 0 or #(Addon.state.allRows or {}) > 0) then
+        if Addon.HasCurrentLootRows() then
             Addon.CompleteCurrentGroup(Addon.currentEncounterName)
         end
         SaveDB()
@@ -7604,23 +7551,21 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         local instanceChanged = Addon.currentInstanceName and Addon.currentInstanceName ~= instanceName
         if instanceChanged then
             CancelAllInspectWork()
-            if Addon.state and (#Addon.state.currentRows > 0 or #(Addon.state.allRows or {}) > 0) then
+            if Addon.HasCurrentLootRows() then
                 Addon.CompleteCurrentGroup(Addon.currentEncounterName)
             end
             Addon.recentEncounterName = nil
             Addon.recentEncounterEndedAt = nil
-            Addon.currentEncounterID = nil
             Addon.currentEncounterName = nil
             Addon.currentEncounterStartedAt = nil
             Addon.challengeCompletedAt = nil
             Addon.challengeFinalizeToken = nil
-            Addon.challengeFinalizeRearms = nil
             Addon.recentEncounterFinalizeToken = nil
             InvalidatePendingLoot()
         end
         Addon.currentInstanceName = instanceName
         BuildRoster()
-        QueueEquipmentScan("entering_world", true)
+        QueueEquipmentScan("entering_world")
     elseif event == "PLAYER_REGEN_DISABLED" then
         Addon.StopWindowResize()
         HideFontPicker()
@@ -7635,21 +7580,19 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         end
         if Addon.rosterScanPendingAfterCombat then
             Addon.rosterScanPendingAfterCombat = nil
-            QueueEquipmentScan("group_roster_update", true)
+            QueueEquipmentScan("group_roster_update")
         end
     elseif event == "CHALLENGE_MODE_START" then
         Addon.challengeCompletedAt = nil
         Addon.challengeFinalizeToken = nil
-        Addon.challengeFinalizeRearms = nil
         Addon.recentEncounterFinalizeToken = nil
-        QueueEquipmentScan("challenge_start", true)
+        QueueEquipmentScan("challenge_start")
     elseif event == "CHALLENGE_MODE_COMPLETED" then
         Addon.challengeCompletedAt = Now()
         Addon.ScheduleChallengeHistoryFinalize("challenge_completed")
     elseif event == "CHALLENGE_MODE_RESET" then
         Addon.challengeCompletedAt = nil
         Addon.challengeFinalizeToken = nil
-        Addon.challengeFinalizeRearms = nil
         Addon.recentEncounterFinalizeToken = nil
     elseif event == "GROUP_ROSTER_UPDATE" then
         local departed, rosterReady = BuildRoster()
@@ -7658,33 +7601,14 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         end
         Addon.CancelPendingAutoForDeparted(departed)
         Addon.InvalidateEquipmentCacheForNames(departed)
-        if type(Addon.state) == "table" then
-            local parked, seen = {}, {}
-            local function collectParked(list)
-                if type(list) ~= "table" then
-                    return
-                end
-                for index = 1, #list do
-                    local parkedRow = list[index]
-                    if type(parkedRow) == "table" and parkedRow.rangeParked == true and not seen[parkedRow] then
-                        seen[parkedRow] = true
-                        parked[#parked + 1] = parkedRow
-                    end
-                end
+        local parked = {}
+        Addon.ForEachTrackedLootRow(function(row)
+            if row.rangeParked == true then
+                parked[#parked + 1] = row
             end
-            collectParked(Addon.state.currentRows)
-            collectParked(Addon.state.allRows)
-            collectParked(Addon.state.sessionRows)
-            collectParked(Addon.state.sessionAllRows)
-            for _, group in ipairs(Addon.state.history or {}) do
-                if type(group) == "table" then
-                    collectParked(group.rows)
-                    collectParked(group.allRows)
-                end
-            end
-            for index = 1, #parked do
-                RequestInspectForRow(parked[index])
-            end
+        end)
+        for index = 1, #parked do
+            RequestInspectForRow(parked[index])
         end
         if InCombatLockdown and InCombatLockdown() then
             -- Pause in combat: cache is already trimmed, the shared combat-end
@@ -7695,27 +7619,24 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
             -- membership without arming another timer.
             Addon.RebuildEquipmentScanQueue("group_roster_update")
         else
-            QueueEquipmentScan("group_roster_update", true)
+            QueueEquipmentScan("group_roster_update")
         end
     elseif event == "ENCOUNTER_START" then
-        local encounterID, encounterName = ...
-        if Addon.state and (#Addon.state.currentRows > 0 or #(Addon.state.allRows or {}) > 0) then
+        local _, encounterName = ...
+        if Addon.HasCurrentLootRows() then
             Addon.CompleteCurrentGroup(Addon.currentEncounterName)
         end
         Addon.recentEncounterName = nil
         Addon.recentEncounterEndedAt = nil
         Addon.recentEncounterFinalizeToken = nil
-        Addon.currentEncounterID = encounterID
         Addon.currentEncounterName = CleanString(encounterName)
         Addon.currentEncounterStartedAt = Now()
-        QueueEquipmentScan("encounter_start", true)
+        QueueEquipmentScan("encounter_start")
     elseif event == "ENCOUNTER_END" then
-        local encounterID, encounterName = ...
-        Addon.currentEncounterID = encounterID or Addon.currentEncounterID
+        local _, encounterName = ...
         Addon.currentEncounterName = CleanString(encounterName) or Addon.currentEncounterName
         Addon.recentEncounterName = Addon.currentEncounterName
         Addon.recentEncounterEndedAt = Now()
-        Addon.currentEncounterID = nil
         Addon.currentEncounterName = nil
         Addon.currentEncounterStartedAt = nil
         if Addon.HasCurrentLootRows() then
