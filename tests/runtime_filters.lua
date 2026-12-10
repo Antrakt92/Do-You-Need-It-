@@ -63,7 +63,24 @@ local function testInvalidWhisperRemainsActionable()
     end
 end
 
-local tests = { testHiddenSavedWarbandRowsAreNotDeleted, testWarbandMetadataUpdateHidesExistingRow, testInvalidWhisperRemainsActionable }
+local function testUnavailableRetailArmorStaysOutOfAskQueue()
+    local h = fresh({ settings = { autoWhisper = true } })
+    h:setUnit("player", { classToken = "PALADIN" })
+    local item = h:addItem(34012, {
+        name = "Unavailable Plate Chest", classID = 4, subclassID = 4,
+        equipLoc = "INVTYPE_CHEST", bindType = 2, usable = false,
+    })
+    h:fireLoot("Otherplayer", item)
+    local rows = h:visibleRows()
+    equal(#rows, 1, "unusable plate remains visible in the all-gear view")
+    equal(rows[1].row.askable, false, "matching armor class cannot override explicit client denial")
+    equal(rows[1].whisper:IsShown(), false, "unusable plate has no Ask button")
+    equal(#h.env.DoYouNeedItDB.sessionRows, 0, "unusable plate does not enter Ask history")
+    h:runTimers(30, 100)
+    equal(#h.sentMessages, 0, "unusable plate never triggers an automatic whisper")
+end
+
+local tests = { testHiddenSavedWarbandRowsAreNotDeleted, testWarbandMetadataUpdateHidesExistingRow, testInvalidWhisperRemainsActionable, testUnavailableRetailArmorStaysOutOfAskQueue }
 tests[#tests + 1] = function()
     local h = fresh()
     h:slash("history")
@@ -112,6 +129,29 @@ tests[#tests + 1] = function()
     equal(#h:visibleRows(), 1, "warband recheck skips already-whispered row")
     equal(h.env.DoYouNeedItDB.sessionAllRows[1].statusKey, "sent", "whispered row keeps sent status")
     equal(h.env.DoYouNeedItDB.sessionAllRows[1].tradeStatusKey ~= "trade_no", true, "whispered row keeps its transfer claim")
+end
+tests[#tests + 1] = function()
+    local h = fresh({ settings = { autoWhisper = true, autoDelay = 5 } })
+    h:stubRandom(0)
+    h:fireLoot("Otherplayer", h:addItem(34051, { name = "Initial Auto Drop", quality = 3, bindType = 2 }))
+    h:runTimers(5, 10)
+    h:runTimers(0, 10)
+    equal(#h.sentMessages, 1, "automatic whisper opens the pacing gap")
+
+    h:fireLoot("Secondplayer", h:addItem(34052, { name = "Deferred Warband Drop", quality = 4, bindType = 2 }))
+    local candidate
+    for _, frame in ipairs(h:visibleRows()) do
+        if frame.row.itemID == 34052 then candidate = frame; break end
+    end
+    local row = assert(candidate, "new drop renders before binding resolves").row
+    candidate.whisper:FireScript("OnClick")
+    equal(row.whisperInFlight, true, "manual Ask is paced behind the automatic send")
+    h.items[34052].bindToAccountUntilEquip = true
+    h.now = h.now + 2
+    h:runTimers(1.5, 100)
+    equal(#h.sentMessages, 1, "binding confirmation cancels the unsent manual whisper")
+    equal(row.statusKey, "warband_bound", "cancelled row records the confirmed binding")
+    equal(row.whisperInFlight, false, "binding confirmation releases the paced Ask")
 end
 tests[#tests + 1] = function()
     local h = fresh()

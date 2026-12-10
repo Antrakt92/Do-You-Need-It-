@@ -648,6 +648,8 @@ local PERSISTED_GROUP_KEYS = {
     title = "string",
     instanceName = "string",
     encounterName = "string",
+    encounterStartedAt = "number",
+    encounterIdentityKnown = "boolean",
     dropCount = "number",
     startedAt = "number",
     endedAt = "number",
@@ -951,11 +953,6 @@ local TRADE_NO_REASON_KEYS = {
     warband_bound = true,
 }
 
-local TRADE_UNKNOWN_REASON_KEYS = {
-    bind_on_pickup = true,
-    bind_unknown = true,
-}
-
 local function resolveTradeStatusKey(row)
     if type(row) ~= "table" then
         return "trade_unknown"
@@ -965,9 +962,6 @@ local function resolveTradeStatusKey(row)
     end
     if TRADE_NO_REASON_KEYS[row.reason] or TRADE_NO_REASON_KEYS[row.statusKey] then
         return "trade_no"
-    end
-    if TRADE_UNKNOWN_REASON_KEYS[row.reason] or TRADE_UNKNOWN_REASON_KEYS[row.statusKey] then
-        return "trade_unknown"
     end
     return "trade_unknown"
 end
@@ -1707,7 +1701,11 @@ function Core.SnapshotHistoryForSave(history, limit, rowLimit, mergeWindow, loca
                 savedGroup.rows = snapshotRowsForSave(group.rows, perGroupRowLimit)
                 savedGroup.allRows = snapshotRowsForSaveWithFallback(group.allRows, group.rows, perGroupRowLimit)
                 local latest = saved[#saved]
-                if matchingRecentHistoryGroup(latest, {
+                -- Only coalesce legacy snapshots. An identified encounter can
+                -- share a clock tick with a different pull in the same instance.
+                if group.encounterToken == nil and savedGroup.encounterIdentityKnown ~= true and savedGroup.encounterStartedAt == nil
+                    and latest and latest.encounterIdentityKnown ~= true and latest.encounterStartedAt == nil
+                    and matchingRecentHistoryGroup(latest, {
                     instanceName = savedGroup.instanceName,
                     encounterName = savedGroup.encounterName,
                     endedAt = savedGroup.endedAt,
@@ -1854,11 +1852,15 @@ function Core.AddPendingItemWaiter(pending, itemLink, waiter)
         created = true
     end
     bucket.waiters = type(bucket.waiters) == "table" and bucket.waiters or {}
+    local token = type(waiter.context) == "table" and waiter.context.encounterToken or nil
     for index = 1, #bucket.waiters do
         local existing = bucket.waiters[index]
         if type(existing) == "table" and existing.looter == waiter.looter and existing.generation == waiter.generation then
-            Core.MergePendingWaiterContext(existing, waiter.context)
-            return bucket, false
+            local existingToken = type(existing.context) == "table" and existing.context.encounterToken or nil
+            if existingToken == token then
+                Core.MergePendingWaiterContext(existing, waiter.context)
+                return bucket, false
+            end
         end
     end
     bucket.waiters[#bucket.waiters + 1] = waiter
@@ -2068,21 +2070,12 @@ function Core.BuildItemMetadata(itemLink, instant, detailed)
     }
 end
 
-function Core.ResolveDropEncounterName(currentEncounterName, recentEncounterName, recentEncounterEndedAt, now, graceSeconds)
-    if type(currentEncounterName) == "string" and currentEncounterName ~= "" then
-        return currentEncounterName
+function Core.IsRecentEncounter(endedAt, now, graceSeconds)
+    if not (isFiniteNumber(endedAt) and isFiniteNumber(now) and isFiniteNumber(graceSeconds)) then
+        return false
     end
-    if type(recentEncounterName) ~= "string" or recentEncounterName == "" then
-        return nil
-    end
-    if type(recentEncounterEndedAt) ~= "number" or type(now) ~= "number" or type(graceSeconds) ~= "number" then
-        return nil
-    end
-    local age = now - recentEncounterEndedAt
-    if age >= 0 and age <= graceSeconds then
-        return recentEncounterName
-    end
-    return nil
+    local age = now - endedAt
+    return age >= 0 and age <= graceSeconds
 end
 
 function Core.FirstRowEncounterName(rows)
@@ -2209,13 +2202,12 @@ function Core.ResolvePlayerCanEquip(item, playerClassToken, apiCanEquip)
         return nil
     end
 
+    if apiCanEquip == false then
+        return false
+    end
     local equipLoc = item.equipLoc or ""
     if UNIVERSAL_EQUIP_LOCS[equipLoc] == true then
-        -- Universal slots are usable by every class, but a conservative
-        -- usability API still wins: explicit false is never overridden.
-        if apiCanEquip == false then
-            return false
-        end
+        -- The client already vetoed items it explicitly marks unusable.
         return true
     end
 
@@ -2335,7 +2327,6 @@ function Core.CreateState(settings)
         sessionRows = {},
         sessionAllRows = {},
         history = {},
-        selectedView = "current",
         nextRowID = 1,
     }
 end
@@ -2547,10 +2538,45 @@ matchingRecentHistoryGroup = function(group, meta)
     if encounterName and group.encounterName ~= encounterName then
         return false
     end
+    if (group.encounterOwnerUnknown == true) ~= (meta.encounterOwnerUnknown == true) then
+        return false
+    end
 
-    local groupEndedAt = tonumber(group.endedAt)
-    local endedAt = tonumber(meta.endedAt)
-    return groupEndedAt ~= nil and endedAt ~= nil and math.abs(endedAt - groupEndedAt) <= window
+    local sameToken = group.encounterToken ~= nil and meta.encounterToken ~= nil
+    if sameToken and group.encounterToken ~= meta.encounterToken then
+        return false
+    end
+    local groupStart = group.encounterStartedAt
+    local metaStart = meta.encounterStartedAt
+    local sameStart = isFiniteNumber(groupStart) and isFiniteNumber(metaStart)
+    if sameStart and groupStart ~= metaStart then
+        return false
+    end
+    -- Saved groups have no runtime token. Never infer identity for an
+    -- already identified group whose original start clock was unavailable.
+    if group.encounterIdentityKnown == true and not (sameToken or sameStart) then
+        return false
+    end
+    local groupEndedAt = asNumber(group.endedAt, nil)
+    local endedAt = asNumber(meta.endedAt, nil)
+    if not (sameToken or sameStart) and isFiniteNumber(metaStart) and groupEndedAt and groupEndedAt < metaStart then
+        return false
+    end
+    if groupEndedAt == nil or endedAt == nil then
+        return sameToken or sameStart, sameToken or sameStart, 0
+    end
+    local distance = math.abs(endedAt - groupEndedAt)
+    return distance <= window, sameToken or sameStart, distance
+end
+
+local function encounterGroupKey(instanceName, encounterName, token, startedAt, ownerUnknown)
+    local ownerKey = ownerUnknown and "unattributed" or ""
+    if token ~= nil then
+        ownerKey = "token:" .. token
+    elseif isFiniteNumber(startedAt) then
+        ownerKey = "start:" .. startedAt
+    end
+    return (instanceName or "") .. "\031" .. (encounterName or "") .. "\031" .. ownerKey
 end
 
 function Core.CompleteCurrentGroup(state, groupMeta)
@@ -2570,23 +2596,43 @@ function Core.CompleteCurrentGroup(state, groupMeta)
     local partitions, ordered = {}, {}
     local rowPartitions = {}
     local needsPartition = false
+    local currentKey = encounterGroupKey(groupMeta.instanceName, groupMeta.encounterName,
+        groupMeta.encounterToken, groupMeta.encounterStartedAt, groupMeta.encounterOwnerUnknown)
     for index = 1, #sourceRows do
         local row = sourceRows[index]
         local instanceName = row.instanceName or groupMeta.instanceName
-        local encounterName = row.encounterName or groupMeta.encounterName
-        local key = (instanceName or "") .. "\031" .. (encounterName or "")
+        local ownerUnknown = row.encounterOwnerUnknown == true
+        local token, encounterStartedAt = row.encounterToken, row.encounterStartedAt
+        local encounterName = row.encounterName
+        if not ownerUnknown and not encounterName and instanceName == groupMeta.instanceName then
+            local sameOwner
+            if token ~= nil and groupMeta.encounterToken ~= nil then
+                sameOwner = token == groupMeta.encounterToken
+            elseif isFiniteNumber(encounterStartedAt) and isFiniteNumber(groupMeta.encounterStartedAt) then
+                sameOwner = encounterStartedAt == groupMeta.encounterStartedAt
+            else
+                sameOwner = token == nil and encounterStartedAt == nil
+            end
+            if sameOwner then encounterName = groupMeta.encounterName end
+        end
+        if not ownerUnknown and token == nil and encounterStartedAt == nil
+            and instanceName == groupMeta.instanceName and encounterName == groupMeta.encounterName then
+            token, encounterStartedAt = groupMeta.encounterToken, groupMeta.encounterStartedAt
+        end
+        local key = encounterGroupKey(instanceName, encounterName, token, encounterStartedAt, ownerUnknown)
         local part = partitions[key]
         if not part then
-            part = { allRows = {}, currentRows = {}, settings = state.settings, history = state.history,
+            part = { allRows = {}, currentRows = {}, settings = state.settings, history = state.history, key = key,
                 order = #ordered + 1,
                 meta = { instanceName = instanceName, encounterName = encounterName,
+                    encounterToken = token, encounterStartedAt = encounterStartedAt, encounterOwnerUnknown = ownerUnknown,
                     locale = groupMeta.locale, mergeWindow = groupMeta.mergeWindow } }
             partitions[key] = part
             ordered[#ordered + 1] = part
         end
         part.allRows[#part.allRows + 1] = row
         rowPartitions[row] = part
-        if instanceName ~= groupMeta.instanceName or encounterName ~= groupMeta.encounterName then
+        if key ~= currentKey then
             needsPartition = true
         end
         local stamp = rowTimestamp(row)
@@ -2597,8 +2643,8 @@ function Core.CompleteCurrentGroup(state, groupMeta)
     end
     if needsPartition then
         table.sort(ordered, function(left, right)
-            local leftCurrent = left.meta.instanceName == groupMeta.instanceName and left.meta.encounterName == groupMeta.encounterName
-            local rightCurrent = right.meta.instanceName == groupMeta.instanceName and right.meta.encounterName == groupMeta.encounterName
+            local leftCurrent = left.key == currentKey
+            local rightCurrent = right.key == currentKey
             if leftCurrent ~= rightCurrent then return rightCurrent end
             local leftTime, rightTime = left.meta.endedAt or -math.huge, right.meta.endedAt or -math.huge
             if leftTime ~= rightTime then return leftTime < rightTime end
@@ -2612,9 +2658,11 @@ function Core.CompleteCurrentGroup(state, groupMeta)
         local completed
         for index = 1, #ordered do
             local part = ordered[index]
-            if part.meta.instanceName == groupMeta.instanceName and part.meta.encounterName == groupMeta.encounterName then
+            if part.key == currentKey then
                 part.meta.startedAt = groupMeta.startedAt or part.meta.startedAt
                 part.meta.endedAt = groupMeta.endedAt or part.meta.endedAt
+            elseif isFiniteNumber(part.meta.encounterStartedAt) then
+                part.meta.startedAt = part.meta.encounterStartedAt
             end
             completed = Core.CompleteCurrentGroup(part, part.meta)
         end
@@ -2632,6 +2680,11 @@ function Core.CompleteCurrentGroup(state, groupMeta)
         title = groupTitle(groupMeta, dropCount),
         instanceName = groupMeta.instanceName,
         encounterName = groupMeta.encounterName,
+        encounterToken = groupMeta.encounterToken,
+        encounterStartedAt = groupMeta.encounterStartedAt,
+        encounterOwnerUnknown = groupMeta.encounterOwnerUnknown or nil,
+        encounterIdentityKnown = (groupMeta.encounterToken ~= nil or isFiniteNumber(groupMeta.encounterStartedAt)
+            or groupMeta.encounterOwnerUnknown == true) or nil,
         dropCount = dropCount,
         startedAt = groupMeta.startedAt,
         endedAt = groupMeta.endedAt,
@@ -2640,14 +2693,13 @@ function Core.CompleteCurrentGroup(state, groupMeta)
     }
 
     local latest
-    local closestDistance
+    local closestDistance, bestHasIdentity
     for index = 1, #(state.history or {}) do
         local existing = state.history[index]
-        if matchingRecentHistoryGroup(existing, groupMeta) then
-            local distance = math.abs(tonumber(groupMeta.endedAt) - tonumber(existing.endedAt))
-            if not closestDistance or distance < closestDistance then
-                latest, closestDistance = existing, distance
-            end
+        local matches, sameIdentity, distance = matchingRecentHistoryGroup(existing, groupMeta)
+        if matches and (closestDistance == nil or (sameIdentity and not bestHasIdentity)
+            or (sameIdentity == bestHasIdentity and distance < closestDistance)) then
+            latest, closestDistance, bestHasIdentity = existing, distance, sameIdentity
         end
     end
     if latest then
@@ -2657,6 +2709,9 @@ function Core.CompleteCurrentGroup(state, groupMeta)
         pruneListStart(latest.allRows, rowLimit)
         latest.instanceName = latest.instanceName or group.instanceName
         latest.encounterName = latest.encounterName or group.encounterName
+        latest.encounterToken = latest.encounterToken or group.encounterToken
+        latest.encounterStartedAt = latest.encounterStartedAt or group.encounterStartedAt
+        latest.encounterIdentityKnown = latest.encounterIdentityKnown or group.encounterIdentityKnown
         local oldStart, newStart = asNumber(latest.startedAt, nil), asNumber(group.startedAt, nil)
         local oldEnd, newEnd = asNumber(latest.endedAt, nil), asNumber(group.endedAt, nil)
         latest.startedAt = oldStart and newStart and math.min(oldStart, newStart) or oldStart or newStart

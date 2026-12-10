@@ -833,7 +833,7 @@ local function RecordDiagnostic(stage, fields)
     return saved
 end
 
-local function BuildRoster()
+local function BuildRoster(commitDepartures)
     local previous = Addon.rosterKnownNames or {}
     local entries = {}
 
@@ -868,8 +868,12 @@ local function BuildRoster()
     local previousCount = 0
     for _ in pairs(previous) do previousCount = previousCount + 1 end
     local currentSolo = #entries == 1 and entries[1].unit == "player"
-    local stillGrouped = CleanBoolean(SafeCall(IsInGroup)) == true or CleanBoolean(SafeCall(IsInRaid)) == true
+    local inGroup = CleanBoolean(SafeCall(IsInGroup))
+    local inRaid = CleanBoolean(SafeCall(IsInRaid))
     local expectedCount = CleanNumber(SafeCall(GetNumGroupMembers))
+    local maybeGrouped = (inGroup == nil or inRaid == nil)
+        and (previousCount > 1 or memberCount > 1 or (expectedCount and expectedCount > 1))
+    local stillGrouped = inGroup == true or inRaid == true or maybeGrouped
     local incomplete = type(GetNumGroupMembers) == "function"
         and (not expectedCount or expectedCount < 1 or expectedCount > 40
             or expectedCount ~= math.floor(expectedCount) or memberCount ~= expectedCount)
@@ -879,13 +883,15 @@ local function BuildRoster()
         -- the freshly rebuilt unit index still prevents stale-token sends.
         return {}, false
     end
-    Addon.rosterKnownNames = current
-    -- Report departed full names so roster events can invalidate only their
-    -- equipment cache instead of wiping fresh entries of the living.
+    -- Scans and event lookups refresh the live unit index, but only the roster
+    -- event consumes departures. An intervening lookup must not hide a departure.
     local departed = {}
-    for name in pairs(previous) do
-        if not current[name] then
-            departed[#departed + 1] = name
+    if commitDepartures or not Addon.rosterKnownNames then
+        Addon.rosterKnownNames = current
+        for name in pairs(previous) do
+            if not current[name] then
+                departed[#departed + 1] = name
+            end
         end
     end
     if Addon.autoWhisperRosterParked == true then
@@ -903,7 +909,11 @@ local function ResolveUnitForName(name)
     if not Addon.roster then
         BuildRoster()
     end
-    return Core.GetRosterUnit(Addon.roster, name)
+    local canonical = Core.ResolveRosterName(name, Addon.roster)
+    local unit = Core.GetRosterUnit(Addon.roster, canonical)
+    -- A cached unit token can already belong to a replacement group member.
+    if unit and SafeUnitName(unit) == canonical then return unit end
+    return nil
 end
 
 local function ResolveClassTokenForName(name)
@@ -1092,29 +1102,53 @@ local function ResolveInspectRequestUnit(request)
 end
 
 local function FindLooterFromMessage(message, ...)
-    if not Addon.roster then
-        BuildRoster()
-    end
-
     local playerName = SafePlayerName()
     local selfLootName = SafeSelfLootLooterName()
     local cleanMessage = CleanString(message)
     local resolved = Core.ResolveLootMessageLooter(cleanMessage, Addon.lootPatterns, playerName or selfLootName)
+    if resolved and resolved.isSelf then
+        return resolved.name or selfLootName, false, nil, resolved.lootSource, true
+    end
+
+    local _, rosterReady = BuildRoster()
     if resolved and resolved.name then
-        if resolved.isSelf then
-            return resolved.name or selfLootName, false, nil, resolved.lootSource, true
+        local cleanName = CleanString(resolved.name)
+        if not cleanName then return nil end
+        -- A missing explicit hyperlink target must never fall back to its
+        -- short display label, which can belong to a same-name player.
+        local linkedName = cleanName:match("|Hplayer:([^:|]+)")
+        local name = linkedName or cleanName
+        local canonical = Core.ResolveRosterName(name, Addon.roster)
+        if canonical == name and name:find("-", 1, true) then
+            return canonical, false, nil, resolved.lootSource
         end
-        local canonical = Core.FindRosterNameInMessage(resolved.name, Addon.roster, playerName)
-            or Core.ResolveRosterName(resolved.name, Addon.roster)
+        if rosterReady == false then
+            return name, true, "ambiguous_looter", resolved.lootSource
+        end
+        if not linkedName and not canonical then
+            canonical = Core.FindRosterNameInMessage(name, Addon.roster, playerName)
+        end
         if canonical then
             return canonical, false, nil, resolved.lootSource
         end
-        local cleanName = CleanString(resolved.name)
-        if cleanName and not Core.IsPlaceholderName(cleanName) then
-            return cleanName, true, "looter_unresolved", resolved.lootSource
+        if not Core.IsPlaceholderName(name) then
+            return name, true, "looter_unresolved", resolved.lootSource
         end
         return nil
     end
+    local function resolveLinkedLooter(value)
+        local linkedName = value and value:match("|Hplayer:([^:|]+)")
+        if not linkedName then return nil end
+        local canonical = Core.ResolveRosterName(linkedName, Addon.roster)
+        if canonical and (rosterReady ~= false or (canonical == linkedName and linkedName:find("-", 1, true))) then
+            return canonical, false
+        end
+        return linkedName, true, rosterReady == false and "ambiguous_looter" or "looter_unresolved"
+    end
+
+    local linkedLooter, unsafe, unsafeReason = resolveLinkedLooter(cleanMessage)
+    if linkedLooter then return linkedLooter, unsafe, unsafeReason end
+    if rosterReady == false then return nil end
 
     local looter = Core.FindRosterNameInMessage(cleanMessage, Addon.roster, playerName)
     if looter then
@@ -1124,6 +1158,8 @@ local function FindLooterFromMessage(message, ...)
     for index = 1, select("#", ...) do
         local value = CleanString(select(index, ...))
         if value then
+            linkedLooter, unsafe, unsafeReason = resolveLinkedLooter(value)
+            if linkedLooter then return linkedLooter, unsafe, unsafeReason end
             looter = Core.FindRosterNameInMessage(value, Addon.roster, playerName)
             if looter then
                 return looter, false
@@ -1133,17 +1169,66 @@ local function FindLooterFromMessage(message, ...)
     return nil
 end
 
-local function BuildDropContext(unsafe, unsafeReason)
+function Addon.RememberEncounterOwner(encounterID)
+    local endedAt = Addon.recentEncounterEndedAt
+    if not encounterID or encounterID <= 0 or not endedAt
+        or (not Addon.recentEncounterToken and not Addon.recentEncounterName) then return end
+    local owners = Addon.recentEncounterOwners
+    for index = #owners, 1, -1 do
+        local owner = owners[index]
+        if owner.id == encounterID or endedAt - owner.endedAt > ENCOUNTER_LOOT_GRACE then
+            table.remove(owners, index)
+        end
+    end
+    table.insert(owners, 1, {
+        id = encounterID,
+        name = Addon.recentEncounterName,
+        token = Addon.recentEncounterToken,
+        startedAt = Addon.recentEncounterStartedAt,
+        endedAt = endedAt,
+    })
+    if #owners > 16 then table.remove(owners) end
+end
+
+function Addon.FindRecentEncounterOwner(encounterID, now)
+    if now then
+        for _, owner in ipairs(Addon.recentEncounterOwners) do
+            if owner.id == encounterID and Core.IsRecentEncounter(owner.endedAt, now, ENCOUNTER_LOOT_GRACE) then
+                return owner
+            end
+        end
+    end
+end
+
+local function BuildDropContext(unsafe, unsafeReason, encounterID)
     local now = Now()
+    local encounterName = Addon.currentEncounterName
+    local encounterToken, encounterStartedAt = Addon.currentEncounterToken, Addon.currentEncounterStartedAt
+    local encounterOwnerUnknown = false
+    if encounterID and encounterID > 0 then
+        -- A repeated ID during an active attempt belongs to that attempt. An
+        -- earlier attempt is attributable only to a matching completed owner.
+        if not encounterToken or encounterID ~= Addon.currentEncounterID then
+            local owner = Addon.FindRecentEncounterOwner(encounterID, now)
+            if owner then
+                encounterName, encounterToken, encounterStartedAt = owner.name, owner.token, owner.startedAt
+            else
+                local inferredOwner = encounterToken or Addon.recentEncounterToken or Addon.recentEncounterName
+                encounterName, encounterStartedAt = nil, nil
+                encounterToken = inferredOwner and ("unattributed:" .. encounterID) or nil
+                encounterOwnerUnknown = true
+            end
+        end
+    elseif not encounterToken and Core.IsRecentEncounter(Addon.recentEncounterEndedAt, now, ENCOUNTER_LOOT_GRACE) then
+        encounterName = Addon.recentEncounterName
+        encounterToken, encounterStartedAt = Addon.recentEncounterToken, Addon.recentEncounterStartedAt
+    end
     return {
         instanceName = Addon.currentInstanceName or SafeInstanceName(),
-        encounterName = Core.ResolveDropEncounterName(
-            Addon.currentEncounterName,
-            Addon.recentEncounterName,
-            Addon.recentEncounterEndedAt,
-            now,
-            ENCOUNTER_LOOT_GRACE
-        ),
+        encounterName = encounterName,
+        encounterToken = encounterToken,
+        encounterStartedAt = encounterStartedAt,
+        encounterOwnerUnknown = encounterOwnerUnknown or (not encounterToken and not encounterName),
         timestamp = now,
         generation = Addon.lootGeneration or 0,
         isGroupInstance = Addon.IsGroupInstanceContext(),
@@ -1163,42 +1248,50 @@ function Addon.CleanupRecentLootKeys(now)
     end
 end
 
-function Addon.RememberLootKeys(looter, itemLink, timestamp)
+function Addon.RecentLootKeys(looter, itemLink, encounterToken)
+    local owner = tostring(encounterToken or 0) .. "\031" .. looter .. "\031"
     local itemID = Core.ExtractItemID(itemLink)
-    Addon.recentLootKeys["link\031" .. looter .. "\031" .. itemLink] = timestamp
-    if itemID then Addon.recentLootKeys["item\031" .. looter .. "\031" .. tostring(itemID)] = timestamp end
+    return "link\031" .. owner .. itemLink, itemID and "item\031" .. owner .. tostring(itemID), itemID
 end
 
-function Addon.ShouldSkipDuplicateLoot(looter, itemLink)
+function Addon.RememberLootKeys(looter, itemLink, timestamp, encounterToken)
+    local linkKey, itemKey = Addon.RecentLootKeys(looter, itemLink, encounterToken)
+    Addon.recentLootKeys[linkKey] = timestamp
+    if itemKey then Addon.recentLootKeys[itemKey] = timestamp end
+end
+
+function Addon.ShouldSkipDuplicateLoot(looter, itemLink, context)
     if type(looter) ~= "string" or looter == "" or type(itemLink) ~= "string" or itemLink == "" then
         return false
     end
 
-    local now = Now()
+    local now = context.timestamp
     if not now then return false, Core.ExtractItemID(itemLink) end
     Addon.CleanupRecentLootKeys(now)
-    local itemID = Core.ExtractItemID(itemLink)
-    local linkKey = "link\031" .. looter .. "\031" .. itemLink
-    local itemKey = itemID and ("item\031" .. looter .. "\031" .. tostring(itemID)) or nil
+    local linkKey, itemKey, itemID = Addon.RecentLootKeys(looter, itemLink, context.encounterToken)
     if Addon.recentLootKeys[linkKey] or (itemKey and Addon.recentLootKeys[itemKey]) then
         return true, itemID
     end
 
-    Addon.RememberLootKeys(looter, itemLink, now)
+    Addon.recentLootKeys[linkKey] = now
+    if itemKey then Addon.recentLootKeys[itemKey] = now end
     return false, itemID
 end
 
 function Addon.ResolveEncounterLootLooter(playerName, classFileName)
-    BuildRoster()
+    local _, rosterReady = BuildRoster()
 
     local cleanName = CleanString(playerName)
     if not cleanName or Core.IsPlaceholderName(cleanName) then
         return nil
     end
 
-    local player = SafePlayerName()
     local resolved = Core.ResolveRosterName(cleanName, Addon.roster)
-        or Core.FindRosterNameInMessage(cleanName, Addon.roster, player)
+    if rosterReady == false then
+        if resolved == cleanName and cleanName:find("-", 1, true) then return resolved end
+        return cleanName, "ambiguous_looter"
+    end
+    resolved = resolved or Core.FindRosterNameInMessage(cleanName, Addon.roster, SafePlayerName())
     if resolved then
         return resolved
     end
@@ -1289,7 +1382,7 @@ end
 function Addon.IsRecentEncounterEnd()
     local endedAt = Addon.recentEncounterEndedAt
     local now = Now()
-    return type(Addon.currentEncounterName) ~= "string"
+    return Addon.currentEncounterToken == nil and type(Addon.currentEncounterName) ~= "string"
         and type(now) == "number"
         and type(Addon.recentEncounterName) == "string"
         and Addon.recentEncounterName ~= ""
@@ -1565,16 +1658,17 @@ local function ReadItemMetadata(itemLink)
     local itemName, resolvedLink, quality, itemLevel, requiredLevel, itemTypeText, itemSubTypeText, stackCount,
         equipLoc, itemIcon, sellPrice, detailedClassID, detailedSubclassID, bindType, expansionID, setID, isCraftingReagent =
         GetItemInfoCompat(itemLink)
-    local metadataClassID = detailedClassID or classID
-    local metadataSubclassID = detailedSubclassID or subclassID
+    local instantClassID, instantSubclassID = CleanNumber(classID), CleanNumber(subclassID)
+    local metadataClassID = CleanNumber(detailedClassID) or instantClassID
+    local metadataSubclassID = CleanNumber(detailedSubclassID) or instantSubclassID
     local metadataEquipLoc = CleanString(equipLoc) or CleanString(itemEquipLoc)
     local isAccountBound, isAccountBoundUntilEquipped = ReadAccountBinding(itemLink)
 
     return Core.BuildItemMetadata(itemLink, {
         itemID = itemID,
         equipLoc = CleanString(itemEquipLoc),
-        classID = classID,
-        subclassID = subclassID,
+        classID = instantClassID,
+        subclassID = instantSubclassID,
     }, {
         name = CleanString(itemName),
         link = CleanString(resolvedLink),
@@ -1588,7 +1682,7 @@ local function ReadItemMetadata(itemLink)
         isAccountBound = isAccountBound,
         isAccountBoundUntilEquipped = isAccountBoundUntilEquipped,
         playerCanEquip = CanPlayerEquipItem(itemLink, metadataClassID, metadataSubclassID, metadataEquipLoc),
-        isCraftingReagent = isCraftingReagent == true,
+        isCraftingReagent = CleanBoolean(isCraftingReagent) == true,
     })
 end
 
@@ -2695,7 +2789,9 @@ local function SendWhisper(row, isAuto)
                 Addon.PumpAutoWhisperQueue()
                 return
             end
-            if not Addon.IsGroupInstanceContext() or not ResolveUnitForName(target) then
+            if row.lootGeneration ~= Addon.lootGeneration or row.instanceName ~= SafeInstanceName()
+                or Addon.state.settings.autoWhisper ~= true or not Core.IsQualityVisible(Addon.state.settings, row)
+                or not Addon.IsGroupInstanceContext() or not ResolveUnitForName(target) then
                 row.whisperInFlight = false
                 row.whisperToken = nil
                 row.whisperIsAuto = nil
@@ -2896,16 +2992,17 @@ function Addon.FindTrackedLootRowMatching(looter, matches)
     return nil
 end
 
-function Addon.FindTrackedLootRow(looter, itemLink)
+function Addon.FindTrackedLootRow(looter, itemLink, context)
     if type(itemLink) ~= "string" then
         return nil
     end
     return Addon.FindTrackedLootRowMatching(looter, function(row)
-        return row.itemLink == itemLink
+        return row.lootGeneration == context.generation and row.encounterToken == context.encounterToken
+            and row.itemLink == itemLink
     end)
 end
 
-function Addon.FindTrackedLootRowByItemID(looter, itemID)
+function Addon.FindTrackedLootRowByItemID(looter, itemID, context)
     do
         local ok, number = pcall(tonumber, itemID)
         if ok then
@@ -2925,7 +3022,8 @@ function Addon.FindTrackedLootRowByItemID(looter, itemID)
                 rowID = number
             end
         end
-        return rowID == itemID
+        return row.lootGeneration == context.generation and row.encounterToken == context.encounterToken
+            and rowID == itemID
     end)
 end
 
@@ -2981,7 +3079,8 @@ function Addon.UpgradeTrackedLootToBonus(looter, itemLink, context, source)
     if not now then return false end
     -- Delayed source events may update fresh history, but must not rewrite an older run.
     local row = Addon.FindTrackedLootRowMatching(looter, function(candidate)
-        return candidate.lootGeneration == (Addon.lootGeneration or 0)
+        return candidate.lootGeneration == context.generation
+            and candidate.encounterToken == context.encounterToken
             and type(candidate.timestamp) == "number"
             and now >= candidate.timestamp and now - candidate.timestamp <= ENCOUNTER_LOOT_GRACE
             and (candidate.lootSource ~= "bonus_roll"
@@ -3002,7 +3101,7 @@ function Addon.UpgradeTrackedLootToBonus(looter, itemLink, context, source)
     row.whisperIsAuto = nil
     row.bonusConfirmedAt = row.bonusConfirmedAt or now
     -- All event sources share the first confirmation window; repeats must not extend it.
-    Addon.RememberLootKeys(looter, itemLink, row.bonusConfirmedAt)
+    Addon.RememberLootKeys(looter, itemLink, row.bonusConfirmedAt, context.encounterToken)
     row.lootSource = "bonus_roll"
     row.askable = false
     row.reason = "bonus_roll"
@@ -3045,7 +3144,7 @@ function Addon.UpgradePendingLootToBonus(looter, itemLink, context, source)
     local updated = false
     for index = 1, #waiters do
         local waiter = waiters[index]
-        if type(waiter) == "table" and waiter.looter == looter and type(waiter.context) == "table" then
+        if Addon.PendingWaiterMatches(waiter, looter, context) then
             waiter.context.lootSource = "bonus_roll"
             waiter.context.source = waiter.context.source or context.source or source
             updated = true
@@ -3080,6 +3179,7 @@ function Addon.PumpAutoWhisperQueue()
     end
     local now = Now()
     if type(now) ~= "number" then
+        if #Addon.autoWhisperQueue == 0 then return end
         -- Fail-closed without trustworthy time: keep the queue untouched and
         -- retry on the pacing gap instead of dispatching blindly.
         Addon.autoWhisperPumpScheduled = true
@@ -3894,7 +3994,7 @@ function Addon.ScheduleWarbandRecheck(row, metadata)
                 or IsRowInList(Addon.state.sessionAllRows, row)) then
             return
         end
-        if row.manualWhispered == true or row.autoWhispered == true or row.whisperInFlight == true then
+        if row.manualWhispered == true or row.autoWhispered == true then
             return
         end
         local bound, untilEquip = ReadAccountBinding(itemLink)
@@ -3993,6 +4093,9 @@ local function AddTradeCandidate(looter, itemLink, metadata, context)
         return false
     end
     row.lootGeneration = context.generation or Addon.lootGeneration or 0
+    row.encounterToken = context.encounterToken
+    row.encounterStartedAt = context.encounterStartedAt
+    row.encounterOwnerUnknown = context.encounterOwnerUnknown
     if row.lootSource == "bonus_roll" then row.bonusConfirmedAt = row.timestamp end
     row.isSelfLoot = context.isSelfLoot == true
 
@@ -4201,11 +4304,16 @@ local function RetryItemLater(looter, itemLink, context)
     end
 end
 
-local function PendingBucketHasLooter(bucket, looter, generation)
+function Addon.PendingWaiterMatches(waiter, looter, context)
+    return type(waiter) == "table" and waiter.looter == looter and waiter.generation == context.generation
+        and type(waiter.context) == "table" and waiter.context.encounterToken == context.encounterToken
+end
+
+local function PendingBucketHasLooter(bucket, looter, context)
     local waiters = type(bucket) == "table" and type(bucket.waiters) == "table" and bucket.waiters or {}
     for index = 1, #waiters do
         local waiter = waiters[index]
-        if type(waiter) == "table" and waiter.looter == looter and (generation == nil or waiter.generation == generation) then
+        if Addon.PendingWaiterMatches(waiter, looter, context) then
             return true
         end
     end
@@ -4219,7 +4327,7 @@ local function UpdatePendingWaiterContext(bucket, looter, context)
     local waiters = type(bucket) == "table" and type(bucket.waiters) == "table" and bucket.waiters or {}
     for index = 1, #waiters do
         local waiter = waiters[index]
-        if type(waiter) == "table" and waiter.looter == looter then
+        if Addon.PendingWaiterMatches(waiter, looter, context) then
             Core.MergePendingWaiterContext(waiter, context)
         end
     end
@@ -4240,7 +4348,7 @@ local function MergeDuplicatePendingLoot(looter, itemLink, context, source)
             and type(bucket) == "table"
             and (generation == nil or bucket.generation == generation)
             and Core.ExtractItemID(bucket.itemLink or pendingLink) == itemID
-            and PendingBucketHasLooter(bucket, looter, generation)
+            and PendingBucketHasLooter(bucket, looter, context)
         then
             if #itemLink <= #(bucket.itemLink or pendingLink) then
                 -- Longest-wins for all sources: keep the detailed variant unless
@@ -4270,7 +4378,7 @@ local function MergeDuplicatePendingLoot(looter, itemLink, context, source)
             local remaining, target = {}, nil
             for index = 1, #bucket.waiters do
                 local waiter = bucket.waiters[index]
-                if waiter.looter == looter and (generation == nil or waiter.generation == generation) then
+                if Addon.PendingWaiterMatches(waiter, looter, context) then
                     target = Core.AddPendingItemWaiter(Addon.pendingItems, itemLink, waiter)
                 else
                     remaining[#remaining + 1] = waiter
@@ -4343,14 +4451,14 @@ function Addon.HandleResolvedLoot(looter, itemLink, context, source)
     if not Addon.roster then
         BuildRoster()
     end
-    if type(looter) == "string" and Addon.roster then
+    context = type(context) == "table" and context or BuildDropContext(false)
+    if context.unsafe ~= true and type(looter) == "string" and Addon.roster then
         local canonicalLooter = Core.ResolveRosterName(looter, Addon.roster)
         if type(canonicalLooter) == "string" and canonicalLooter ~= "" then
             looter = canonicalLooter
         end
     end
 
-    context = type(context) == "table" and context or BuildDropContext(false)
     context.source = source or context.source
     if context.isGroupInstance ~= true then
         RecordDiagnostic("ignored_loot_context", {
@@ -4369,7 +4477,7 @@ function Addon.HandleResolvedLoot(looter, itemLink, context, source)
     end
 
     if context.skipDuplicateLoot ~= true then
-        local duplicate, duplicateItemID = Addon.ShouldSkipDuplicateLoot(looter, itemLink)
+        local duplicate, duplicateItemID = Addon.ShouldSkipDuplicateLoot(looter, itemLink, context)
         if duplicate then
             if MergeDuplicatePendingLoot(looter, itemLink, context, source) then
                 return
@@ -4380,7 +4488,8 @@ function Addon.HandleResolvedLoot(looter, itemLink, context, source)
             then
                 return
             end
-            local row = Addon.FindTrackedLootRow(looter, itemLink) or Addon.FindTrackedLootRowByItemID(looter, duplicateItemID)
+            local row = Addon.FindTrackedLootRow(looter, itemLink, context)
+                or Addon.FindTrackedLootRowByItemID(looter, duplicateItemID, context)
             if not row then
                 local function baseName(name)
                     return type(name) == "string" and name:match("^([^-]+)") or nil
@@ -4419,6 +4528,7 @@ function Addon.HandleResolvedLoot(looter, itemLink, context, source)
                                 if type(candidate) == "table" then
                                     local candidateItemID = candidate.itemID or Core.ExtractItemID(candidate.itemLink)
                                     if candidateItemID and candidateItemID == duplicateItemID and candidate.timestamp == context.timestamp
+                                        and candidate.lootGeneration == context.generation and candidate.encounterToken == context.encounterToken
                                         and lootersCanonicallyEqual(candidate.looter, looter) then
                                         return candidate
                                     end
@@ -4486,6 +4596,7 @@ local function HandleLootMessage(message, ...)
     local context = BuildDropContext(unsafe, unsafeReason)
     context.lootSource = lootSource
     context.isSelfLoot = isSelfLoot == true
+    context.skipDuplicateLoot = unsafeReason == "ambiguous_looter"
     Addon.HandleResolvedLoot(looter, itemLink, context, "chat")
 end
 
@@ -4498,7 +4609,7 @@ function Addon.HandleEncounterLootReceived(encounterID, itemID, itemLink, quanti
     })
 
     local looter, unsafeReason = Addon.ResolveEncounterLootLooter(playerName, classFileName)
-    local context = BuildDropContext(unsafeReason ~= nil, unsafeReason)
+    local context = BuildDropContext(unsafeReason ~= nil, unsafeReason, CleanNumber(encounterID))
     context.classToken = CleanString(classFileName)
     -- Mirror the chat path: encounter loot can be our own (bonus/personal),
     -- and revalidation checks row.isSelfLoot before reopening Ask.
@@ -4515,11 +4626,19 @@ function Addon.CompleteCurrentGroup(encounterName)
         return
     end
     local reading = Addon.CaptureReadingPosition()
+    encounterName = encounterName or Addon.currentEncounterName or Core.FirstRowEncounterName(Addon.state.currentRows)
+        or Core.FirstRowEncounterName(Addon.state.allRows)
+    local encounterToken, encounterStartedAt = Addon.currentEncounterToken, Addon.currentEncounterStartedAt
+    if encounterName and encounterName == Addon.recentEncounterName and encounterName ~= Addon.currentEncounterName then
+        encounterToken, encounterStartedAt = Addon.recentEncounterToken, Addon.recentEncounterStartedAt
+    end
     Addon.currentHistoryFallbackGroup = Core.CompleteCurrentGroup(Addon.state, {
         instanceName = Addon.currentInstanceName or SafeInstanceName(),
-        encounterName = encounterName or Addon.currentEncounterName or Core.FirstRowEncounterName(Addon.state.currentRows) or Core.FirstRowEncounterName(Addon.state.allRows),
+        encounterName = encounterName,
         locale = ActiveLocale(),
-        startedAt = Addon.currentEncounterStartedAt,
+        encounterToken = encounterToken,
+        encounterStartedAt = encounterStartedAt,
+        startedAt = encounterStartedAt,
         endedAt = Now(),
         mergeWindow = ENCOUNTER_LOOT_GRACE,
     })
@@ -6085,18 +6204,14 @@ end
 function Addon.SetQualityVisible(quality, enabled)
     Addon.state.settings.qualityFilters[quality] = enabled == true
     Addon.rowScrollOffset = 0
-    local function cancel(rows)
-        for _, row in ipairs(rows or {}) do
-            if not Core.IsQualityVisible(Addon.state.settings, row) and row.pendingAutoWhisper then
-                row.pendingAutoWhisper, row.autoToken, row.autoDelayReady = false, nil, nil
-                row.statusKey, row.statusSeconds = "candidate", nil
+    if enabled ~= true then
+        Addon.ForEachTrackedLootRow(function(row)
+            if not Core.IsQualityVisible(Addon.state.settings, row)
+                and (row.pendingAutoWhisper == true or row.whisperInFlight == true) then
+                CancelPendingAuto(row, true)
             end
-        end
+        end)
     end
-    cancel(Addon.state.allRows)
-    cancel(Addon.state.currentRows)
-    cancel(Addon.state.sessionAllRows)
-    cancel(Addon.state.sessionRows)
     SaveDB()
     RefreshRows()
     RefreshSettingsControls()
@@ -7498,6 +7613,7 @@ local function Initialize()
     Addon.challengeCompletedAt = nil
     Addon.challengeFinalizeToken = nil
     Addon.recentEncounterFinalizeToken = nil
+    Addon.recentEncounterOwners = {}
     Addon.equipmentScanQueue = {}
     Addon.equipmentScanScheduled = false
     Addon.rosterScanPendingAfterCombat = nil
@@ -7563,14 +7679,20 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         local instanceName = SafeInstanceName()
         local instanceChanged = Addon.currentInstanceName and Addon.currentInstanceName ~= instanceName
         if instanceChanged then
+            CancelAllPendingAuto()
             CancelAllInspectWork()
             if Addon.HasCurrentLootRows() then
                 Addon.CompleteCurrentGroup(Addon.currentEncounterName)
             end
             Addon.recentEncounterName = nil
+            Addon.recentEncounterOwners = {}
             Addon.recentEncounterEndedAt = nil
+            Addon.recentEncounterStartedAt = nil
+            Addon.recentEncounterToken = nil
             Addon.currentEncounterName = nil
             Addon.currentEncounterStartedAt = nil
+            Addon.currentEncounterToken = nil
+            Addon.currentEncounterID = nil
             Addon.challengeCompletedAt = nil
             Addon.challengeFinalizeToken = nil
             Addon.recentEncounterFinalizeToken = nil
@@ -7608,7 +7730,7 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         Addon.challengeFinalizeToken = nil
         Addon.recentEncounterFinalizeToken = nil
     elseif event == "GROUP_ROSTER_UPDATE" then
-        local departed, rosterReady = BuildRoster()
+        local departed, rosterReady = BuildRoster(true)
         if rosterReady == false then
             return
         end
@@ -7635,23 +7757,29 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
             QueueEquipmentScan("group_roster_update")
         end
     elseif event == "ENCOUNTER_START" then
-        local _, encounterName = ...
+        local encounterID, encounterName = ...
         if Addon.HasCurrentLootRows() then
             Addon.CompleteCurrentGroup(Addon.currentEncounterName)
         end
-        Addon.recentEncounterName = nil
-        Addon.recentEncounterEndedAt = nil
         Addon.recentEncounterFinalizeToken = nil
+        Addon.currentEncounterID = CleanNumber(encounterID)
+        Addon.encounterSequence = (Addon.encounterSequence or 0) + 1
+        Addon.currentEncounterToken = Addon.encounterSequence
         Addon.currentEncounterName = CleanString(encounterName)
         Addon.currentEncounterStartedAt = Now()
         QueueEquipmentScan("encounter_start")
     elseif event == "ENCOUNTER_END" then
-        local _, encounterName = ...
+        local encounterID, encounterName = ...
         Addon.currentEncounterName = CleanString(encounterName) or Addon.currentEncounterName
         Addon.recentEncounterName = Addon.currentEncounterName
         Addon.recentEncounterEndedAt = Now()
+        Addon.recentEncounterToken = Addon.currentEncounterToken
+        Addon.recentEncounterStartedAt = Addon.currentEncounterStartedAt
+        Addon.RememberEncounterOwner(CleanNumber(encounterID) or Addon.currentEncounterID)
         Addon.currentEncounterName = nil
         Addon.currentEncounterStartedAt = nil
+        Addon.currentEncounterToken = nil
+        Addon.currentEncounterID = nil
         if Addon.HasCurrentLootRows() then
             Addon.ScheduleRecentEncounterHistoryFinalize("encounter_end")
         end

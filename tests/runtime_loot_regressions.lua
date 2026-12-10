@@ -16,6 +16,140 @@ end
 
 local tests = {}
 
+function tests.lateStructuredLootCorrelatesToUnnamedEncounter()
+    local h = fresh(false)
+    local item = h:addItem(44203, { cacheLoaded = false })
+    h:fire("ENCOUNTER_START", 201, nil)
+    h:fireLoot("Otherplayer", item)
+    h:fire("ENCOUNTER_END", 201, nil)
+    h:fireLoot("Otherplayer", item)
+    h.now = h.now + 1
+    h:fire("ENCOUNTER_START", 202, "Known Boss")
+    h:fire("ENCOUNTER_LOOT_RECEIVED", 201, 44203, item, 1, "Otherplayer", "PALADIN")
+    h.items[44203].cacheLoaded = true
+    h:runTimers(6, 100)
+    h:fire("ENCOUNTER_END", 202, "Known Boss")
+    h:runTimers(10, 100)
+    local db = h.env.DoYouNeedItDB
+    equal(#db.sessionAllRows, 1, "sources for the same unnamed encounter retain one drop")
+    equal(#db.history, 1, "sources for the same unnamed encounter retain one history group")
+    equal(db.history[1].encounterName, nil, "missing display name is still unknown")
+end
+
+function tests.pendingUnnamedAndAmbientLootKeepTheirCapturedOwners()
+    for _, owner in ipairs({ "ambient", "unnamed" }) do
+        local h = fresh(false)
+        local old = h:addItem(44201, { cacheLoaded = false })
+        if owner == "ambient" then
+            h:fireLoot("Otherplayer", old)
+        else
+            h:fire("ENCOUNTER_START", 201, nil)
+            h:fire("ENCOUNTER_LOOT_RECEIVED", 201, 44201, old, 1, "Otherplayer", "PALADIN")
+            h:fire("ENCOUNTER_END", 201, nil)
+        end
+        h.now = h.now + 1
+        h:fire("ENCOUNTER_START", 202, "Known Boss")
+        h.items[44201].cacheLoaded = true
+        h:runTimers(4, 100)
+        h:fireLoot("Otherplayer", h:addItem(44202))
+        h:fire("ENCOUNTER_END", 202, "Known Boss")
+        h:runTimers(10, 100)
+        local history = h.env.DoYouNeedItDB.history
+        equal(#history, 2, owner .. " loot stays separate from a later boss")
+        local groupsByItem = {}
+        for _, group in ipairs(history) do
+            for _, row in ipairs(group.allRows) do groupsByItem[row.itemID] = group end
+        end
+        equal(groupsByItem[44201].encounterName, nil, owner .. " loot remains unnamed")
+        equal(groupsByItem[44202].encounterName, "Known Boss", "boss loot retains the explicit owner")
+    end
+end
+
+function tests.identicalLootInConsecutiveEncountersIsNotDeduplicated()
+    for _, cacheLoaded in ipairs({ true, false }) do
+        local h = fresh(false)
+        local generic = "|cffa335ee|Hitem:29401:::::::::::::|h[Repeated Loot]|h|r"
+        local full = "|cffa335ee|Hitem:29401::::::::::::1:9999:|h[Repeated Loot]|h|r"
+        h:addItem(29401, { cacheLoaded = cacheLoaded })
+        -- Distinct attempts can begin inside the duplicate window, even with
+        -- the same encounter name and second-resolution server clock.
+        h:fire("ENCOUNTER_START", 401, "Repeated Boss")
+        h:fire("ENCOUNTER_LOOT_RECEIVED", 401, 29401, generic, 1, "Otherplayer", "PALADIN")
+        h:fire("ENCOUNTER_END", 401, "Repeated Boss")
+        h:fire("ENCOUNTER_START", 401, "Repeated Boss")
+        h:fire("ENCOUNTER_LOOT_RECEIVED", 401, 29401, generic, 1, "Otherplayer", "PALADIN")
+        h:fireLoot("Otherplayer", full)
+        h:runTimers(0, 100)
+        h:fire("ENCOUNTER_END", 401, "Repeated Boss")
+        h:runTimers(10, 100)
+        local rows = h.env.DoYouNeedItDB.sessionAllRows
+        equal(#rows, 2, "distinct encounters retain both drops")
+        equal(rows[1].itemLink, generic, "the first encounter keeps its own link")
+        equal(rows[2].itemLink, full, "the second encounter upgrades from its chat event")
+        local history = h.env.DoYouNeedItDB.history
+        equal(#history, 2, "two same-name encounters retain separate history groups")
+        for _, group in ipairs(history) do
+            equal(#group.allRows, 1, "each attempt owns exactly one drop")
+        end
+    end
+end
+
+function tests.lateStructuredLootKeepsItsPriorBoss()
+    local h = fresh(false)
+    local item = h:addItem(29402)
+    h:fire("ENCOUNTER_START", 401, "Prior Boss")
+    h:fire("ENCOUNTER_END", 401, "Prior Boss")
+    h.now = h.now + 1
+    h:fire("ENCOUNTER_START", 402, "Active Boss")
+    h:fire("ENCOUNTER_LOOT_RECEIVED", 401, 29402, item, 1, "Otherplayer", "PALADIN")
+    h:fireLoot("Otherplayer", item)
+    local rows = h.env.DoYouNeedItDB.sessionAllRows
+    equal(#rows, 2, "older structured event does not deduplicate new boss chat loot")
+    equal(rows[1].encounterName, "Prior Boss", "late structured loot uses its matching prior encounter")
+    equal(rows[2].encounterName, "Active Boss", "unstructured chat remains owned by the active encounter")
+    h:fire("ENCOUNTER_END", 402, "Active Boss")
+    h:runTimers(10, 100)
+    equal(#h.env.DoYouNeedItDB.history, 2, "late structured and active loot finalize separately")
+end
+
+function tests.olderStructuredLootUsesBoundedOwnershipOrStaysUnattributed()
+    for _, boundary in ipairs({ "within_grace", "expired", "instance_change", "no_active" }) do
+        local h = fresh(false)
+        local item = h:addItem(29403)
+        h:fire("ENCOUNTER_START", 401, "First Boss")
+        h:fire("ENCOUNTER_END", 401, "First Boss")
+        h.now = h.now + 1
+        h:fire("ENCOUNTER_START", 402, "Second Boss")
+        h:fire("ENCOUNTER_END", 402, "Second Boss")
+        if boundary == "expired" or boundary == "no_active" then h.now = h.now + 121 end
+        if boundary == "instance_change" then
+            h.instanceName = "The Azure Vault"
+            h:fire("PLAYER_ENTERING_WORLD")
+        end
+        if boundary ~= "no_active" then h:fire("ENCOUNTER_START", 403, "Third Boss") end
+        h:fire("ENCOUNTER_LOOT_RECEIVED", 401, 29403, item, 1, "Otherplayer", "PALADIN")
+        if boundary ~= "no_active" then
+            h:fire("ENCOUNTER_LOOT_RECEIVED", 0, 29403, item, 1, "Otherplayer", "PALADIN")
+            h:fire("ENCOUNTER_END", 403, "Third Boss")
+            h:runTimers(10, 100)
+        end
+        local rows = h.env.DoYouNeedItDB.sessionAllRows
+        local expectedOwner = boundary == "within_grace" and "First Boss" or nil
+        equal(#rows, boundary == "no_active" and 1 or 2, boundary .. " counts each distinct row")
+        equal(rows[1].encounterName, expectedOwner, boundary .. " preserves supported certainty only")
+        if boundary ~= "no_active" then
+            equal(rows[2].encounterName, "Third Boss", boundary .. " treats unspecified ID as ordinary intake")
+            local history = h.env.DoYouNeedItDB.history
+            equal(#history, 2, boundary .. " finalizes separate groups")
+            local matchingGroups = 0
+            for _, group in ipairs(history) do
+                if group.encounterName == expectedOwner then matchingGroups = matchingGroups + 1 end
+            end
+            equal(matchingGroups, 1, boundary .. " global finalization never invents a named owner")
+        end
+    end
+end
+
 function tests.pendingOldBossLootDoesNotEnterNextBossGroup()
     local h = fresh(false)
     h:fire("ENCOUNTER_START", 401, "First Boss")

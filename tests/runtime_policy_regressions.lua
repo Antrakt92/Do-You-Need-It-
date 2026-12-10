@@ -16,6 +16,113 @@ end
 
 local tests = {}
 
+function tests.inspectCannotAttributeAReusedRosterSlotToTheOriginalLooter()
+    for _, cacheLoaded in ipairs({ true, false }) do
+        local h = fresh(false)
+        if cacheLoaded then h.canInspect.party1 = false end
+        h:fireLoot("Otherplayer", h:addItem(44203, { cacheLoaded = cacheLoaded }))
+        h:setUnit("party1", { name = "Replacement", realm = "Ravencrest", guid = "ReplacementGUID" })
+        local replacementItem = h:addItem(44204, { name = "Replacement Sword" })
+        h:setInventoryLink("party1", "MainHandSlot", replacementItem)
+        h.canInspect.party1 = true
+        h.items[44203].cacheLoaded = true
+        h:runTimers(4, 100)
+        local row = h.env.DoYouNeedItDB.sessionAllRows[1]
+        equal(row.looter, "Otherplayer-Ravencrest", "deferred item retains its original looter")
+        equal(row.equippedText:find(replacementItem, 1, true), nil, "replacement's equipment cannot be assigned to old looter")
+        equal(#h.inventoryReadCalls, 0, "stale unit cannot be inspected on behalf of old looter")
+        equal(#h.notifyInspectCalls, 0, "stale unit cannot queue an inspect for old looter")
+    end
+end
+
+function tests.clocklessStalePumpStopsAfterClear()
+    local h = fresh(true)
+    h:fireLoot("Otherplayer", h:addItem(31582))
+    local countdown
+    for _, timer in ipairs(h.timers) do
+        if timer.delay == 5 then countdown = timer.callback; break end
+    end
+    assert(countdown, "automatic countdown was scheduled")
+    h:slash("clear")
+    h.timers = {}
+    h.env.GetServerTime = nil
+    h.env.time = nil
+    countdown()
+    equal(#h.timers, 0, "stale automatic callback has no queue to rearm")
+    equal(#h.sentMessages, 0, "cleared loot cannot be whispered")
+end
+
+function tests.disablingQualityCancelsAnInFlightAutomaticWhisper()
+    local h = fresh(true)
+    h:fireLoot("Otherplayer", h:addItem(31520, { quality = 4 }))
+    local row = h:visibleRows()[1].row
+    for index, timer in ipairs(h.timers) do
+        if timer.delay == 5 then table.remove(h.timers, index).callback(); break end
+    end
+    equal(row.whisperInFlight, true, "automatic whisper is waiting at the deferred boundary")
+    h:slash("settings")
+    local filter = h.env.DoYouNeedItSettingsFrame.qualityButtons[5]
+    filter:FireScript("OnClick")
+    filter:FireScript("OnClick")
+    h:runTimers(0, 30)
+    equal(#h.sentMessages, 0, "hiding a quality cancels a send even if the quality reappears")
+    equal(row.statusKey, "candidate", "the restored row remains manually askable")
+end
+
+function tests.hidingQualityCancelsPacedManualWhisperWithoutSticking()
+    local h = fresh(true)
+    h:fireLoot("Otherplayer", h:addItem(31524, { quality = 3 }))
+    h:runTimers(5, 100)
+    equal(#h.sentMessages, 1, "automatic whisper opens the pacing gap")
+    h:fireLoot("Secondplayer", h:addItem(31525, { quality = 4 }))
+    local selected
+    for _, frame in ipairs(h:visibleRows()) do
+        if frame.row.itemID == 31525 then selected = frame; break end
+    end
+    local row = selected.row
+    h.timers = {}
+    selected.whisper:FireScript("OnClick")
+    equal(row.statusKey, "sending", "manual Ask is waiting for its pacing gap")
+    h:slash("settings")
+    local filter = h.env.DoYouNeedItSettingsFrame.qualityButtons[5]
+    filter:FireScript("OnClick")
+    h.now = h.now + 2
+    h:runTimers(2, 100)
+    filter:FireScript("OnClick")
+    equal(#h.sentMessages, 1, "the hidden row never dispatches its paced Ask")
+    equal(row.whisperInFlight, false, "the paced Ask is no longer waiting")
+    equal(row.statusKey, "candidate", "the restored row is no longer stuck in Sending")
+end
+
+function tests.instanceChangeCancelsAutomaticWhispersFromPriorLoot()
+    local h = fresh(true)
+    h:fireLoot("Otherplayer", h:addItem(31521))
+    local oldRow = h:visibleRows()[1].row
+    h.instanceName = "The Azure Vault"
+    h:fire("PLAYER_ENTERING_WORLD")
+    equal(oldRow.pendingAutoWhisper, false, "leaving the loot's instance cancels its countdown")
+    h:fireLoot("Otherplayer", h:addItem(31522))
+    h.now = h.now + 5
+    h:runTimers(5, 100)
+    equal(#h.sentMessages, 1, "only the new instance's drop can trigger a whisper")
+    equal(h.sentMessages[1].message:find("31522", 1, true) ~= nil, true, "the send belongs to the new drop")
+end
+
+function tests.scanCannotConsumeRosterDepartureBeforeItsEvent()
+    local h = fresh(true)
+    h:fireLoot("Otherplayer", h:addItem(31523))
+    local row = h:visibleRows()[1].row
+    h:removeUnit("party1")
+    h:slash("scan")
+    h:fire("GROUP_ROSTER_UPDATE")
+    equal(row.pendingAutoWhisper, false, "scan must not consume the departure before the roster event")
+    h:setUnit("party1", { name = "Otherplayer", realm = "Ravencrest", guid = "OtherGUID", classToken = "PALADIN" })
+    h:fire("GROUP_ROSTER_UPDATE")
+    h.now = h.now + 5
+    h:runTimers(5, 100)
+    equal(#h.sentMessages, 0, "rejoining the group cannot revive a cancelled countdown")
+end
+
 function tests.parkedInspectSpendsOneRetryPerRosterUpdate()
     local h = fresh(false)
     h.env.UnitInRange = function() return false end

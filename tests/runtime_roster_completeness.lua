@@ -63,6 +63,28 @@ for _, raid in ipairs({false, true}) do
     check(row.pendingAutoWhisper == false, "a later complete snapshot still detects the actual departure")
 end
 
+for _, raid in ipairs({false, true}) do
+    local h, row, _, unit = fresh(raid)
+    local original, token = h.units[unit], row.autoToken
+    local inGroup, inRaid = h.env.IsInGroup, h.env.IsInRaid
+    local secret = h:secretValue("group membership")
+    h.env.IsInGroup = function() if not raid then return secret end return false end
+    h.env.IsInRaid = function() if raid then return secret end return false end
+    h:removeUnit(unit)
+    h:fire("GROUP_ROSTER_UPDATE")
+    check(row.pendingAutoWhisper == true and row.autoToken == token,
+        "restricted group flags and incomplete member count preserve the pending whisper")
+    h:runTimers(20, 200)
+    check(#h.sentMessages == 0, "restricted snapshot cannot dispatch a pending whisper")
+    h.env.IsInGroup, h.env.IsInRaid = inGroup, inRaid
+    h:setUnit(unit, original)
+    h.now = h.now + 20
+    h:fire("GROUP_ROSTER_UPDATE")
+    h:runTimers(20, 200)
+    check(#h.sentMessages == 1 and h.sentMessages[1].target == "Otherplayer-Ravencrest",
+        "readable member snapshot resumes exactly one send to the original recipient")
+end
+
 for _, mode in ipairs({"nil", "secret", "error", "nan", "infinite", "fractional", "zero", "negative", "too-large"}) do
     local h, row, _, unit = fresh(false)
     local original, token = h.units[unit], row.autoToken
@@ -86,6 +108,62 @@ for _, mode in ipairs({"nil", "secret", "error", "nan", "infinite", "fractional"
     h:fire("GROUP_ROSTER_UPDATE")
     check(row.pendingAutoWhisper == false, "fresh authoritative count still cancels departure after " .. mode)
     h:setUnit(unit, original)
+end
+
+for _, source in ipairs({"encounter", "chat", "foreign-link"}) do
+    local h = Harness.new({ db = { settings = { autoWhisper = true, autoDelay = 5 } } })
+    h:setUnit("party2", { name = "Otherplayer", realm = "TwistingNether", classToken = "MAGE" })
+    h.env.GetNumGroupMembers = function() return 5 end
+    h:loadAddon()
+    h.timers = {}
+    h:resetSideEffects()
+    local original = h.units.party1
+    h:removeUnit("party1")
+    h:fire("GROUP_ROSTER_UPDATE")
+
+    local item = h:addItem(53802, { name = "Ambiguous Loot" })
+    if source == "encounter" then
+        h:fire("ENCOUNTER_LOOT_RECEIVED", 123, 53802, item, 1, "Otherplayer", "PALADIN")
+    elseif source == "chat" then
+        h:fireLoot("Otherplayer", item)
+    else
+        h:fireLoot("|Hplayer:Otherplayer-Shadowmoon:42|h[Otherplayer]|h", item)
+    end
+    local row = h.env.DoYouNeedItDB.sessionAllRows[1]
+    check(row and row.unsafe and row.askable == false, source .. " without exact roster evidence remains review-only")
+    check(row.looter ~= "Otherplayer-TwistingNether", source .. " cannot be assigned to a readable namesake")
+    check(#h.notifyInspectCalls == 0, "ambiguous looter does not trigger an arbitrary inspect")
+
+    h:fireLoot("Otherplayer-TwistingNether", h:addItem(53803, { name = "Exact Name Loot" }))
+    local exact = h.env.DoYouNeedItDB.sessionAllRows[2]
+    check(exact and exact.looter == "Otherplayer-TwistingNether" and exact.askable == true,
+        "partial roster still accepts an explicitly matching full name")
+    h:setUnit("party1", original)
+    h.now = h.now + 20
+    h:fire("GROUP_ROSTER_UPDATE")
+    h:runTimers(20, 200)
+    check(#h.sentMessages == 1 and h.sentMessages[1].message:find("53803", 1, true),
+        "recovering complete roster can send only the exact, separately verified drop")
+end
+
+do
+    local h = Harness.new({ db = { settings = { autoWhisper = true, autoDelay = 5 } } })
+    h:setUnit("party2", { name = "Otherplayer", realm = "TwistingNether", classToken = "MAGE" })
+    h:removeUnit("party1")
+    h:loadAddon()
+    h.timers = {}
+    h:resetSideEffects()
+    local item = h:addItem(53804, { name = "Unmatched Loot Format" })
+    h:fire("CHAT_MSG_LOOT", "|Hplayer:Otherplayer-Shadowmoon:42|h[Otherplayer]|h received: " .. item)
+    local row = h.env.DoYouNeedItDB.sessionAllRows[1]
+    check(row and row.looter == "Otherplayer-Shadowmoon" and row.unsafe and row.askable == false,
+        "fallback chat parsing preserves the explicit foreign identity without asking its namesake")
+    check(#h.notifyInspectCalls == 0, "fallback chat parsing does not inspect a foreign target's namesake")
+    local exact = h:addItem(53805, { name = "Known Linked Looter" })
+    h:fire("CHAT_MSG_LOOT", "|Hplayer:Otherplayer-TwistingNether:42|h[Otherplayer]|h received: " .. exact)
+    row = h.env.DoYouNeedItDB.sessionAllRows[2]
+    check(row and row.looter == "Otherplayer-TwistingNether" and row.askable == true,
+        "fallback chat parsing still recognizes a matching explicit identity")
 end
 
 do

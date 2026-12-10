@@ -1130,21 +1130,13 @@ local missingMetadata = Core.BuildItemMetadata("|cff0070dd|Hitem:19019::::::::::
 })
 assertEqual(missingMetadata, nil, "metadata waits when detailed quality is missing")
 
-assertEqual(
-    Core.ResolveDropEncounterName("Current Boss", "Previous Boss", 100, 105, 120),
-    "Current Boss",
-    "current encounter wins for live boss drops"
-)
-assertEqual(
-    Core.ResolveDropEncounterName(nil, "Previous Boss", 100, 105, 120),
-    "Previous Boss",
-    "recent encounter labels loot that arrives after encounter end"
-)
-assertEqual(
-    Core.ResolveDropEncounterName(nil, "Previous Boss", 100, 300, 120),
-    nil,
-    "stale encounter is not reused for later trash drops"
-)
+assertEqual(Core.IsRecentEncounter(100, 105, 120), true, "recent encounter can own loot that arrives after its end")
+assertEqual(Core.IsRecentEncounter(100, 100, 120), true, "grace includes the end timestamp")
+assertEqual(Core.IsRecentEncounter(100, 220, 120), true, "grace includes its last timestamp")
+assertEqual(Core.IsRecentEncounter(100, 221, 120), false, "stale encounter cannot own future trash drops")
+assertEqual(Core.IsRecentEncounter(100, 99, 120), false, "clock rollback cannot make an encounter recent")
+assertEqual(Core.IsRecentEncounter(nil, 105, 120), false, "unavailable clock cannot recover an encounter")
+assertEqual(Core.IsRecentEncounter(100, math.huge, 120), false, "non-finite clock cannot recover an encounter")
 assertEqual(
     Core.FirstRowEncounterName({
         { encounterName = "" },
@@ -1406,5 +1398,153 @@ do
     assertEqual(delayed.history[2].encounterName, "Second", "history cap evicts oldest encounter instead of newer boss")
     assertEqual(#delayed.sessionAllRows, 3, "history cap does not delete session loot")
 end
+
+do
+    local state = Core.CreateState({ maxHistoryGroups = 10 })
+    local function addDrop(id, owner, startedAt, receivedAt)
+        return Core.AddVisibleRow(state, {
+            id = id,
+            instanceName = "Dungeon",
+            encounterName = "Repeated Boss",
+            encounterToken = owner,
+            encounterStartedAt = startedAt,
+            timestamp = receivedAt,
+        }, true)
+    end
+    local function complete(owner, startedAt, endedAt)
+        return Core.CompleteCurrentGroup(state, {
+            instanceName = "Dungeon",
+            encounterName = "Repeated Boss",
+            encounterToken = owner,
+            encounterStartedAt = startedAt,
+            startedAt = startedAt,
+            endedAt = endedAt,
+            mergeWindow = 120,
+        })
+    end
+    local first = addDrop("first", 1, 10, 12)
+    local firstGroup = complete(1, 10, 30)
+    local second = addDrop("second", 2, 65, 68)
+    local lateFirst = addDrop("first-delayed", 1, 10, 28)
+    local secondGroup = complete(2, 65, 85)
+    assertEqual(#state.history, 2, "distinct same-name boss attempts stay separate inside the grace window")
+    assertEqual(secondGroup, state.history[1], "return the active attempt for the current-view fallback")
+    assertEqual(secondGroup.allRows[1], second, "new attempt keeps its own drop")
+    assertEqual(firstGroup.allRows[1], first, "old attempt keeps its original drop")
+    assertEqual(firstGroup.allRows[2], lateFirst, "a delayed row returns to the first attempt")
+    assertEqual(#secondGroup.allRows, 1, "late previous loot does not enter the current attempt")
+    assertEqual(firstGroup.startedAt, 10, "old attempt keeps its original start")
+    local saved = Core.SnapshotHistoryForSave(state.history, 10, 50, 120, "enUS")
+    assertEqual(#saved, 2, "saving keeps distinct same-name attempts separate")
+    assertEqual(saved[2].encounterStartedAt, 10, "history persists the true encounter start")
+    assertEqual(saved[2].encounterToken, nil, "session-only encounter identity is never persisted")
+    assertEqual(saved[2].allRows[1].encounterToken, nil, "row snapshots keep encounter tokens session-only")
+    state.history = saved
+    addDrop("third", 1, 95, 98)
+    local thirdGroup = complete(1, 95, 110)
+    assertEqual(#state.history, 3, "a new attempt after reload does not reuse an old session token")
+    assertEqual(state.history[1], thirdGroup, "newest same-name attempt stays at the front")
+end
+
+do
+    local state = Core.CreateState({})
+    for token = 1, 2 do
+        Core.AddVisibleRow(state, {
+            id = "same-second-" .. token,
+            instanceName = "Dungeon",
+            encounterName = "Boss",
+            encounterToken = token,
+            encounterStartedAt = 10,
+            timestamp = 12,
+        }, true)
+        Core.CompleteCurrentGroup(state, {
+            instanceName = "Dungeon", encounterName = "Boss", encounterToken = token,
+            encounterStartedAt = 10, startedAt = 10, endedAt = 30 + token, mergeWindow = 120,
+        })
+    end
+    assertEqual(#state.history, 2, "the runtime token separates owners with identical clock values")
+    local saved = Core.SnapshotHistoryForSave(state.history, 10, 50, 120, "enUS")
+    assertEqual(#saved, 2, "serialization cannot coalesce already identified same-second attempts")
+    assertEqual(#Core.SnapshotHistoryForSave(saved, 10, 50, 120, "enUS"), 2,
+        "loading a normalized snapshot is idempotent for identified attempts")
+end
+
+do
+    local state = Core.CreateState({})
+    local known = Core.AddVisibleRow(state, {
+        id = "known", instanceName = "Dungeon", encounterName = "Active Boss",
+        encounterToken = 2, encounterStartedAt = 90, timestamp = 94,
+    }, true)
+    local unknown = Core.AddVisibleRow(state, {
+        id = "unknown", instanceName = "Dungeon", encounterOwnerUnknown = true, timestamp = 93,
+    }, true)
+    local current = Core.CompleteCurrentGroup(state, {
+        instanceName = "Dungeon", encounterName = "Active Boss", encounterToken = 2,
+        encounterStartedAt = 90, startedAt = 90, endedAt = 95, mergeWindow = 120,
+    })
+    assertEqual(#state.history, 2, "unattributed structured loot does not enter the active encounter")
+    assertEqual(#current.allRows, 1, "active encounter keeps only its attributed drop")
+    assertEqual(current.allRows[1], known, "active encounter preserves its drop identity")
+    assertEqual(state.history[2].allRows[1], unknown, "unattributed group retains the separate drop")
+    assertEqual(state.history[2].encounterName, nil, "unattributed group has no invented boss label")
+    local saved = Core.SnapshotHistoryForSave(state.history, 10, 50, 120, "enUS")
+    assertEqual(#saved, 2, "persistence keeps unattributed drops separate")
+end
+
+do
+    local state = Core.CreateState({})
+    local earlier = Core.AddVisibleRow(state, {
+        id = "unnamed", instanceName = "Dungeon", encounterToken = 1,
+        encounterStartedAt = 90, timestamp = 93,
+    }, true)
+    local same = Core.AddVisibleRow(state, {
+        id = "current", instanceName = "Dungeon", encounterToken = 2,
+        encounterStartedAt = 90, timestamp = 94,
+    }, true)
+    local current = Core.CompleteCurrentGroup(state, {
+        instanceName = "Dungeon", encounterName = "Current Boss", encounterToken = 2,
+        encounterStartedAt = 90, startedAt = 90, endedAt = 95, mergeWindow = 120,
+    })
+    assertEqual(#state.history, 2, "earlier unnamed attempt and current owner stay separate despite equal start times")
+    assertEqual(current.encounterName, "Current Boss", "a matching token can gain its own completion label")
+    assertEqual(current.allRows[1], same, "matching unnamed row joins its own completion")
+    assertEqual(state.history[2].allRows[1], earlier, "the earlier unnamed row keeps its own history group")
+    assertEqual(state.history[2].encounterName, nil, "earlier unnamed row never inherits an unrelated boss label")
+end
+
+do
+    local pending = {}
+    local link = "item:123"
+    local function enqueue(token, bonus)
+        return Core.AddPendingItemWaiter(pending, link, {
+            looter = "Hero", generation = 1, context = { encounterToken = token, lootSource = bonus },
+        })
+    end
+    enqueue(1)
+    enqueue(2, "bonus_roll")
+    local bucket = enqueue(2)
+    assertEqual(#bucket.waiters, 2, "same item and looter can await separate encounters in one cache bucket")
+    assertEqual(bucket.waiters[1].context.lootSource, nil, "later bonus cannot reclassify the prior attempt")
+    assertEqual(bucket.waiters[2].context.lootSource, "bonus_roll", "same-attempt duplicates retain bonus evidence")
+end
+
+do
+    local state = Core.CreateState({})
+    for pass = 1, 2 do
+        Core.AddVisibleRow(state, {
+            id = "clock-unavailable-at-start-" .. pass,
+            instanceName = "Dungeon", encounterName = "Boss", encounterToken = 1,
+        }, true)
+        Core.CompleteCurrentGroup(state, {
+            instanceName = "Dungeon", encounterName = "Boss", encounterToken = 1,
+            endedAt = 30 + pass, mergeWindow = 120,
+        })
+        state.history = Core.SnapshotHistoryForSave(state.history, 10, 50, 120, "enUS")
+    end
+    assertEqual(#state.history, 2, "reload without a trustworthy original start keeps identified pulls separate")
+end
+
+assertEqual(Core.ResolvePlayerCanEquip({ classID = 4, subclassID = 4, equipLoc = "INVTYPE_CHEST" },
+    "PALADIN", false), false, "Retail armor specialization cannot override explicit unavailability")
 
 print("tests ok")
