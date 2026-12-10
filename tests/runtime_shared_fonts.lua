@@ -14,7 +14,7 @@ for _, flavor in ipairs({ "retail", "forever" }) do
     local core = h.env.DoYouNeedItCore
     check(type(core.FontPack) == "table", "shared font adapter loads: " .. flavor)
     check(h.env.DoYouNeedItDB.settings.font == saved, "missing package preserves preferred path")
-    check(h.env.DoYouNeedItFrame.title:GetFont() == core.FontPack.baselinePath, "foreign UI uses embedded readable baseline")
+    check(h.env.DoYouNeedItFrame.title:GetFont() == [[Fonts\bHEI00M.ttf]], "foreign UI uses the client-compatible Traditional Chinese face")
     h:fire("PLAYER_LOGOUT")
     check(h.env.DoYouNeedItDB.settings.font == saved, "logout never saves fallback over preference")
 end
@@ -30,6 +30,65 @@ local function client(flavor, options)
     h:loadAddon()
     return h, h.env.DoYouNeedItCore.FontPack
 end
+local formerBaseline = [[Interface\AddOns\DoYouNeedIt\fonts\AntraktUISans.ttf]]
+local sharedBaseline = [[Interface\AddOns\AntraktFonts\fonts\AntraktUISans.ttf]]
+for _, flavor in ipairs({"retail", "forever"}) do
+    local h, pack = client(flavor, {
+        db = {settings = {font = formerBaseline, fontFavorites = {[formerBaseline] = true}}},
+        fontSetResult = function(_, path) return path ~= formerBaseline end,
+    })
+    local core = h.env.DoYouNeedItCore
+    local function verify(font, message)
+        check(h.env.DoYouNeedItFrame.title:GetFont() == font, message .. ": " .. flavor)
+        h:fire("PLAYER_LOGOUT")
+        local settings = h.env.DoYouNeedItDB.settings
+        check(settings.font == formerBaseline and pack.IsFavorite(settings.fontFavorites, sharedBaseline),
+            "fallback and provider activation preserve the old choice and shared favorite")
+    end
+    check(pack.Identity(formerBaseline) == "antrakt-ui-sans"
+        and pack.Identity(formerBaseline) == pack.Identity(sharedBaseline), "both file paths use the same font identity")
+    verify(core.GetDefaultFont(), "missing catalogue uses the stock default")
+    local catalog = {formatMajor = 1, catalogRevision = string.rep("a", 64), fonts = snapshot.fonts}
+    h.env.AntraktFonts = {GetCatalog = function() return catalog end}
+    h:fire("ADDON_LOADED", "AntraktFonts")
+    verify(core.GetDefaultFont(), "older provider catalogue leaves the chosen shared baseline unavailable")
+    local baseline = {}
+    for key, value in pairs(snapshot.baseline) do baseline[key] = value end
+    baseline.path = formerBaseline
+    catalog.baseline = baseline
+    h:fire("ADDON_LOADED", "AntraktFonts")
+    verify(core.GetDefaultFont(), "invalid provider path cannot enable the shared baseline")
+    check(pack.status == "ready", "optional baseline validity does not discard other provider fonts")
+    baseline.path = sharedBaseline
+    h:fire("ADDON_LOADED", "AntraktFonts")
+    verify(sharedBaseline, "new catalogue restores the existing choice at the provider path")
+    local mixed = "Игрок 守護者 검"
+    check(core.FontSupportsText(sharedBaseline, mixed, "enUS"), "provider baseline keeps mixed-script coverage")
+    local bad, badPack = client(flavor, {
+        db = {settings = {font = formerBaseline, fontFavorites = {[formerBaseline] = true}}},
+        fontProvider = h.env.AntraktFonts,
+        fontSetResult = function(_, path) return path ~= sharedBaseline end,
+    })
+    check(bad.env.DoYouNeedItFrame.title:GetFont() == core.GetDefaultFont()
+        and bad.env.DoYouNeedItDB.settings.font == formerBaseline
+        and badPack.IsFavorite(bad.env.DoYouNeedItDB.settings.fontFavorites, sharedBaseline),
+        "rejected provider asset uses the stock font and preserves preferences")
+    local fresh = client(flavor, {fontProvider = h.env.AntraktFonts})
+    check(fresh.env.DoYouNeedItFrame.title:GetFont() == core.GetDefaultFont(), "new styles default to the stock font")
+    fresh:slash("settings")
+    local draft = fresh.env.DoYouNeedItSettingsFrame.whisperEditBox
+    local restored
+    draft.GetCursorPosition = function() return 7 end
+    draft.SetCursorPosition = function(_, position) restored = position end
+    draft:SetText(mixed)
+    draft:FireScript("OnTextChanged", true)
+    check(draft:GetFont() == sharedBaseline and draft:GetText() == mixed and restored == 7,
+        "mixed-script input adopts the shared font without changing its text or cursor")
+    draft:SetText("Do you need {item}?")
+    draft:FireScript("OnTextChanged", true)
+    check(draft:GetFont() == core.GetDefaultFont(), "plain input returns to the stock font")
+end
+
 for _, flavor in ipairs({ "retail", "forever" }) do
     local legacy = "Interface\\AddOns\\StatsPro\\fonts\\PT_Sans-Web-Regular.ttf"
     local canonical = "Interface\\AddOns\\AntraktFonts\\fonts\\PT_Sans-Web-Regular.ttf"
@@ -124,9 +183,11 @@ for _, flavor in ipairs({ "retail", "forever" }) do
         check(pack.Validate(bad) == nil, "malformed catalogue rejected")
     end
     for _, locale in ipairs({"enUS","deDE","esES","esMX","frFR","itIT","ptBR","ruRU","koKR","zhCN","zhTW"}) do
-        local translated, adapted = client(flavor, { db = { settings = { font = old, forceLocale = locale } } })
+        local translated = client(flavor, { db = { settings = { font = old, forceLocale = locale } } })
         translated:slash("settings")
-        check(translated.env.DoYouNeedItSettingsFrame.title:GetFont() == adapted.baselinePath, "Settings baseline covers " .. locale)
+        local translatedCore = translated.env.DoYouNeedItCore
+        local path = translated.env.DoYouNeedItSettingsFrame.title:GetFont()
+        check(translatedCore.IsBlizzardFontPath(path) and translatedCore.FontSupportsLocale(path, locale), "stock Settings fallback covers " .. locale)
         check(translated.env.DoYouNeedItDB.settings.font == old, "locale adaptation preserves preference " .. locale)
     end
     local pending = client(flavor, { db = { settings = { font = old } } })
@@ -509,10 +570,10 @@ for _, flavor in ipairs({"retail", "forever"}) do
     check(settings.whisperResetButton:GetWidth()==60,"leaving restores compact label layout")
     row:FireScript("OnEnter")
     h.env.DoYouNeedItFontPicker:Hide()
-    assertFont(baseline,"picker cancellation restores saved face")
+    assertFont(h.env.DoYouNeedItCore.GetDefaultFont(),"picker cancellation restores saved face")
     h.env.DoYouNeedItFontDropdown:FireScript("OnClick","LeftButton")
     row:FireScript("OnEnter"); row:FireScript("OnClick","LeftButton")
-    assertFont(baseline,"explicit selection restores normal Settings typography")
+    assertFont(h.env.DoYouNeedItCore.GetDefaultFont(),"explicit selection restores normal Settings typography")
     check(h.env.DoYouNeedItFrame.title:GetFont()==row.fontPath,"explicit selection still updates loot typography")
     check(h.env.DoYouNeedItDB.settings.font==row.fontPath,"only explicit click persists face")
     local selected=row.fontPath
@@ -526,7 +587,7 @@ for _, flavor in ipairs({"retail", "forever"}) do
     end
     check(h.env.DoYouNeedItDB.settings.font==selected and h.env.DoYouNeedItDB.settings.forceLocale=="enUS","language hover preserves chosen preferences")
     h.env.DoYouNeedItLanguagePicker:Hide()
-    assertFont(baseline,"language cancellation restores normal Settings typography")
+    assertFont(h.env.DoYouNeedItCore.GetDefaultFont(),"language cancellation restores normal Settings typography")
     check(calls==1,"hover and restore never clone provider catalogue per text region")
 end
 for _,flavor in ipairs({"retail","forever"}) do
@@ -906,7 +967,7 @@ for _, flavor in ipairs({ "retail", "forever" }) do
         local window=h.env.DoYouNeedItFontPackNotice
         local measured=0
         window.body.GetStringHeight=function(self)
-            check(self:GetFont()==pack.baselinePath,"notice measures the applied readable baseline")
+            check(h.env.DoYouNeedItCore.IsBlizzardFontPath(self:GetFont()),"notice measures after applying a stock face")
             measured=measured+1
             return long and 236 or 36
         end

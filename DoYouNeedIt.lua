@@ -454,9 +454,6 @@ local function BuildFontsList(locale)
         fonts[index] = { name = name, path = path }
     end
 
-    for _, font in ipairs(Core.GetBundledFonts and Core.GetBundledFonts() or {}) do
-        addFont(font.name, font.path)
-    end
     local clientLocale = ClientLocale()
     local blizzardFonts = Core.GetBlizzardFonts(clientLocale)
     for index = 1, #blizzardFonts do
@@ -468,6 +465,10 @@ local function BuildFontsList(locale)
         for index = 1, #blizzardFonts do
             addFont(blizzardFonts[index].name, blizzardFonts[index].path)
         end
+    end
+
+    for _, font in ipairs(Core.GetBundledFonts()) do
+        addFont(font.name, font.path)
     end
 
     if LSM and type(LSM.List) == "function" and type(LSM.Fetch) == "function" then
@@ -604,6 +605,10 @@ function Addon.LocaleFont(path, locale)
         if Core.SameFontPath(default, font.path) and Core.FontSupportsLocale(font.path, locale)
             and Addon.FontAvailable(font.path) then return font.path end
     end
+    for _, font in ipairs(fonts) do
+        if Core.IsBlizzardFontPath(font.path) and Core.FontSupportsLocale(font.path, locale)
+            and Addon.FontAvailable(font.path) then return font.path end
+    end
     local preferred = ({ ruRU = "DejaVuSans.ttf", koKR = "DoHyeon-Regular.ttf", zhCN = "SourceHanSansCN-Regular.otf", zhTW = "SourceHanSansTW-Regular.otf" })[locale]
     if preferred then
         local preferredKey = preferred:lower()
@@ -631,10 +636,10 @@ function Addon.FontForRequirements(path, requirements, locale)
             end
         end
     end
-    -- Unreadable text gets the broad baseline by surface. This
-    -- fallback makes no claim that its cmap covers every glyph in the text.
-    local baseline = Core.GetDefaultFont()
-    if Addon.FontAvailable(baseline) then return baseline end
+    -- When no verified face covers the string, let the client render it with
+    -- its standard face without assuming coverage for unknown glyphs.
+    local standard = Core.GetDefaultFont()
+    if Addon.FontAvailable(standard) then return standard end
     return path
 end
 
@@ -6359,13 +6364,17 @@ function Addon.ToggleLanguagePicker()
         if option.value == "auto" and locale == "zhTW" then labelLocale = "zhTW" end
         local font = Addon.LocaleFont(Core.GetDefaultFont(), locale)
         font = Addon.FontForText(font, label, labelLocale)
-        Addon.ApplyRegionFont(button.text, font or Core.GetDefaultFont(), size, "")
         local englishNames = {
             auto = "Automatic (game language)", enUS = "English", deDE = "German", esES = "Spanish (Spain)",
             esMX = "Spanish (Latin America)", frFR = "French", itIT = "Italian", ptBR = "Portuguese (Brazil)",
             ruRU = "Russian", koKR = "Korean", zhCN = "Chinese (Simplified)", zhTW = "Chinese (Traditional)",
         }
-        button.text:SetText(font and label or englishNames[option.value] or option.value)
+        if not font or not Core.FontSupportsText(font, label, labelLocale)
+            or not Addon.ApplyRegionFont(button.text, font, size, "") then
+            label = englishNames[option.value] or option.value
+            Addon.ApplyRegionFont(button.text, Core.GetDefaultFont(), size, "")
+        end
+        button.text:SetText(label)
         button.check:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
         if button.selected then button.check:Show() else button.check:Hide() end
         button.bg:SetColorTexture(0.12, 0.22, 0.28, button.selected and 0.9 or 0)
@@ -6599,10 +6608,21 @@ CreateSettingsUI = function()
     frame.whisperEditBox:SetScript("OnEditFocusGained", function()
         Addon.whisperTemplateFocused = true
     end)
-    frame.whisperEditBox:SetScript("OnTextChanged", function(_, userInput)
+    frame.whisperEditBox:SetScript("OnTextChanged", function(editBox, userInput)
         if userInput then
             Addon.whisperResetArmedAt = nil
             if frame.whisperResetButton then frame.whisperResetButton:SetText(L("Reset")) end
+        end
+        if editBox.dyniApplyingTextFont then return end
+        local font = Addon.FontForText(StableSettingsFont(), SafeCall(editBox.GetText, editBox), ActiveLocale())
+        local _, size = SafeCall(editBox.GetFont, editBox)
+        size = CleanNumber(size) or 12
+        if font and not Addon.RegionFontMatches(editBox, font, size, "") then
+            local cursor = CleanNumber(SafeCall(editBox.GetCursorPosition, editBox))
+            editBox.dyniApplyingTextFont = true
+            Addon.ApplyRegionFont(editBox, font, size, "")
+            editBox.dyniApplyingTextFont = nil
+            if cursor then SafeCall(editBox.SetCursorPosition, editBox, cursor) end
         end
     end)
     frame.whisperEditBox:SetScript("OnEnterPressed", function(editBox)
@@ -6639,7 +6659,7 @@ CreateSettingsUI = function()
     frame.whisperEditBox:HookScript("OnEditFocusLost", function(self)
         SafeCall(self.SetBackdropBorderColor, self, 0.25, 0.43, 0.54, 1)
     end)
-    RegisterFontString(frame.whisperEditBox, 12, nil, true)
+    RegisterFontString(frame.whisperEditBox, 12, nil, true, true)
     Addon.whisperEditBox = frame.whisperEditBox
 
     frame.whisperResetButton = Addon.CreateFlatSettingsButton(frame, 100, true)

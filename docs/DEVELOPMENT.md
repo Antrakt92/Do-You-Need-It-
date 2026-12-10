@@ -10,7 +10,7 @@ Run commands from the repository root.
 - `DoYouNeedIt_Fonts.lua`: optional shared-font discovery, cached metadata and saved-path resolution.
 - `AntraktFontCatalog.lua` and `AntraktFontNotice.lua`: synchronized consumer metadata and notice coordination from [Antrakt Fonts](https://github.com/Antrakt92/AntraktFonts). Keep these exports synchronized with that project.
 - `DoYouNeedIt_FontPackUI.lua`: font-package guidance and the consumer-owned information window.
-- `fonts/`: the embedded multilingual baseline and its required modification notice and license texts. The additional font collection belongs to the separate provider package.
+- The separate Antrakt Fonts package contains the shared font binaries and their licenses.
 - `DoYouNeedIt.lua`: game events, inspection, whispers, and the loot/settings windows.
 - `DoYouNeedIt.toc`: client compatibility, version, and file loading order.
 - `DoYouNeedIt_Forever.lua` and `DoYouNeedIt_Forever.toc`: Forever beta adapter and independent metadata.
@@ -54,11 +54,10 @@ The upload script reads the project ID, version, and client interfaces from the 
 New CurseForge files declare Antrakt Fonts (`antrakt-fonts`, project `1783613`)
 as a required dependency for both clients. Serialize `projectID` as a JSON integer,
 not a quoted string: the live upload API rejects string values. The dependency target is independent
-of the consumer project ID, including `-ProjectId` overrides. Runtime
-`OptionalDeps` remains in both TOCs, and the embedded baseline keeps manual and
-client installations usable without the collection. Before publication, verify
-an approved provider file matching the intended client and eligible release
-channel; a Beta-only file is not a delivery guarantee for Release-only settings.
+of the consumer project ID, including `-ProjectId` overrides. Both TOCs declare `Dependencies: AntraktFonts`. The client supplies the default
+font. The shared UI Sans face is available when the provider exports its
+matching baseline record. Before publication, verify an approved provider file
+containing that record and font for each supported client and release channel.
 The uploader does not change existing files or project-wide default relations.
 
 Do not rerun an uncertain upload or move a published tag. The manual recovery workflow requires an exact existing tag and a verified state: either upload never started or CurseForge confirmed acceptance.

@@ -147,7 +147,7 @@ New CurseForge files list [Antrakt Fonts](https://www.curseforge.com/wow/addons/
 as a required installation dependency. The app can install it alongside
 Do You Need It? when a matching build is available for your client and release
 channel. For a manual install, download the matching Retail or Forever font
-package separately if you want more fonts.
+package separately and enable it in the AddOns list.
 
 The standard whisper follows the selected addon language. Custom messages stay as written; Reset restores the standard message for the current language. Hovering a language previews the text without changing outgoing messages.
 
@@ -155,9 +155,9 @@ Use `{item}` in a custom message, for example: `Hey, do you need {item}?` If the
 
 Language defaults to **Auto**, following your client locale. Settings and loot-status labels are translated into English, Russian, German, Spanish (Spain/Latin America), French, Italian, Brazilian Portuguese, Korean, and Simplified/Traditional Chinese. Language names use their native spelling.
 
-DoYouNeedIt includes a compact multilingual baseline and supports the additional collection through optional [Antrakt Fonts](https://github.com/Antrakt92/AntraktFonts). One installation serves compatible addons in the same client, and the font package updates independently, so routine DoYouNeedIt updates no longer download the whole collection again. Choose its matching Retail or Forever build. Blizzard and LibSharedMedia fonts remain available.
+Do You Need It? uses the client’s standard font by default. The required [Antrakt Fonts](https://github.com/Antrakt92/AntraktFonts) package provides the shared collection, including Antrakt UI Sans when available. Other LibSharedMedia fonts remain available.
 
-Your selected face and favorites stay saved when a font is unavailable; a readable fallback is used temporarily. Font settings distinguish a missing, disabled or not-yet-loaded package. Existing users receive one explanation of the font-package move, including when the package is already ready. New installations skip this automatic notice, and an explicit acknowledgement prevents it from repeating across compatible addons. If the package is installed but disabled, **Enable Antrakt Fonts** enables it for the current character and reloads the UI in one click.
+Your selected face and favorites stay saved when a font is unavailable; a readable fallback is used temporarily. If you disable Antrakt Fonts from the AddOns list, enable it again to load Do You Need It?.
 
 The picker shows available faces compatible with your selected language; star favorites to keep them first. Hovering a font temporarily previews it across Settings text. Leaving the preview restores the readable menu typography, and selecting a face keeps it for the loot window. Language previews also restore the saved choice when dismissed.
 

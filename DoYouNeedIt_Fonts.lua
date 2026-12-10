@@ -1,7 +1,7 @@
 local _, namespace = ...
 local Core = _G.DoYouNeedItCore
 local snapshot = assert(namespace and namespace.AntraktFontCatalog, "Missing font catalog")
-local pack = { snapshot = snapshot, baselinePath = "Interface\\AddOns\\DoYouNeedIt\\fonts\\AntraktUISans.ttf", generation = 0, currentByID = {} }
+local pack = { snapshot = snapshot, baselinePath = Core.GetDefaultFont(), generation = 0, currentByID = {} }
 Core.FontPack = pack
 local byPath, byID = {}, {}
 local function key(path) return Core.FontPathKey(path) end
@@ -15,7 +15,9 @@ for _, row in ipairs(snapshot.fonts) do
     byPath[key(row.path)] = row.id
     for _, alias in ipairs(row.aliases) do byPath[key(alias)] = row.id end
 end
-byPath[key(pack.baselinePath)] = snapshot.baseline.id
+local sharedBaselinePath = "Interface\\AddOns\\AntraktFonts\\fonts\\AntraktUISans.ttf"
+byPath[key("Interface\\AddOns\\DoYouNeedIt\\fonts\\AntraktUISans.ttf")] = snapshot.baseline.id
+byPath[key(sharedBaselinePath)] = snapshot.baseline.id
 function pack.Identity(path) return byPath[key(path)] or key(path) end
 function pack.Coverage(path)
     local id = byPath[key(path)]
@@ -219,6 +221,20 @@ function pack.Validate(catalog)
     return rows
 end
 
+local function sharedBaseline(catalog)
+    local row = catalog.baseline
+    local expected = snapshot.baseline
+    if not plain(row) or clean(row.id, "string") ~= expected.id
+        or clean(row.file, "string") ~= expected.file or clean(row.path, "string") ~= sharedBaselinePath
+        or clean(row.sha256, "string") ~= expected.sha256 then return nil end
+    for _, field in ipairs(glyphFields) do
+        if clean(row[field], "boolean") ~= expected[field] then return nil end
+    end
+    local baseline = copy(expected)
+    baseline.path = sharedBaselinePath
+    return baseline
+end
+
 local syncing = false
 function pack.Sync()
     if syncing then return end
@@ -228,25 +244,27 @@ function pack.Sync()
     if pack.synced and rawequal(provider, pack.provider) then return end
     syncing = true
     local status = pack.metadataStatus or pack.RefreshMetadata()
-    local rows
+    local catalog, rows
     if provider then
         local getter = clean(rawget(provider, "GetCatalog"), "function")
-        rows = pack.Validate(query(getter))
+        catalog = query(getter)
+        rows = pack.Validate(catalog)
     end
     if rows then status = "ready"
     elseif provider ~= nil then status = "provider-incompatible" end
 
-    local baseline = copy(snapshot.baseline)
-    baseline.path = pack.baselinePath
-    local candidate, currentByID = {baseline}, {[baseline.id] = baseline}
+    local candidate, currentByID = {}, {}
+    local baseline = rows and sharedBaseline(catalog)
+    if baseline then
+        candidate[1], currentByID[baseline.id] = baseline, baseline
+    end
     for _, source in ipairs(rows or snapshot.fonts) do
         local row = copy(source)
         if not rows then row.path = "Interface\\AddOns\\DoYouNeedIt\\fonts\\" .. row.file end
         candidate[#candidate + 1], currentByID[row.id] = row, row
     end
     Core.SetBundledFonts(candidate)
-    for index = 2, #candidate do
-        local row = candidate[index]
+    for _, row in ipairs(candidate) do
         byPath[key(row.path)] = row.id
     end
     pack.rows, pack.currentByID, pack.status = candidate, currentByID, status
@@ -255,16 +273,21 @@ function pack.Sync()
 end
 function pack.Resolve(path)
     pack.Sync()
-    local original = byID[byPath[key(path)]]
+    local id = pack.Identity(path)
+    if id == snapshot.baseline.id then
+        local baseline = pack.currentByID[id]
+        return baseline and baseline.path
+    end
+    local original = byID[id]
     if (pack.status == "provider-unavailable" or pack.status == "provider-disabled" or pack.status == "provider-not-loaded")
         and original and type(path) == "string"
         and path:match("[^\\/]+$"):lower() == original.file:lower() then return path end
-    local row = pack.currentByID[pack.Identity(path)]
+    local row = pack.currentByID[id]
     return row and row.path or path
 end
 function pack.Name(path)
     local id = pack.Identity(path)
-    local row = pack.currentByID[id] or byID[id]
+    local row = pack.currentByID[id] or byID[id] or (id == snapshot.baseline.id and snapshot.baseline)
     return row and row.name or (type(path) == "string" and path:match("[^\\/]+$")) or snapshot.baseline.name
 end
 function pack.IsFavorite(favorites, path)

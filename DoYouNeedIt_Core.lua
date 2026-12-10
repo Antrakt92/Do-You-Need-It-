@@ -11,7 +11,7 @@ local GLYPH_HANT = "HANT"
 local GLYPH_KANA = "KANA"
 local GLYPH_CJK_MARK = "CJK_MARK"
 
-local DEFAULT_FONT = "Interface\\AddOns\\DoYouNeedIt\\fonts\\AntraktUISans.ttf"
+local DEFAULT_FONT = "Fonts\\FRIZQT__.TTF"
 local DEFAULT_WHISPER_TEMPLATE = "Hey, do you need {item}?"
 local MAX_WHISPER_TEMPLATE_LENGTH = 160
 local MAX_CHAT_VISIBLE_BYTES = 255
@@ -1343,7 +1343,7 @@ function Core.LocaleAwareDefaultFont(standardTextFont)
 end
 
 function Core.GetDefaultFont()
-    return DEFAULT_FONT
+    return Core.LocaleAwareDefaultFont(STANDARD_TEXT_FONT)
 end
 
 function Core.GetLanguageOption(value)
@@ -1407,7 +1407,7 @@ function Core.GetTextGlyphRequirements(text, locale)
         elseif (code >= 0x1100 and code <= 0x11FF) or (code >= 0xA960 and code <= 0xA97F)
             or (code >= 0xD7B0 and code <= 0xD7FF) then
             -- Conjoining Jamo are distinct from precomposed Hangul syllables.
-            -- Even the embedded baseline has no cmap coverage for this block.
+            -- Even Antrakt UI Sans has no cmap coverage for this block.
             seen[GLYPH_HANGUL] = true
             glyphs.unverified = true
         elseif (code >= 0x3130 and code <= 0x318F) or (code >= 0xAC00 and code <= 0xD7A3) then

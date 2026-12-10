@@ -6,7 +6,7 @@
 ## Author: Antrakt92
 ## Version: 1.2.3
 ## IconTexture: Interface\AddOns\DoYouNeedIt\media\icon.png
-## OptionalDeps: AntraktFonts
+## Dependencies: AntraktFonts
 ## SavedVariables: DoYouNeedItDB DoYouNeedItSelfTest
 ## X-Curse-Project-ID: 1595368
 ## X-DoYouNeedIt-Flavor: forever

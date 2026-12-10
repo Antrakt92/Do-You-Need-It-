@@ -130,17 +130,6 @@ try {
     Copy-PackageFile "LICENSES/LibSharedMedia-3.0-LGPL-2.1.txt"
     Copy-PackageFile "media/font-star-outline.tga"
     Copy-PackageFile "media/font-star-filled.tga"
-    $baselineFiles = Get-Content -LiteralPath (Join-Path $repoRoot 'scripts/baseline-files.json') -Raw | ConvertFrom-Json
-    if ($baselineFiles.schemaVersion -ne 1 -or @($baselineFiles.files.PSObject.Properties).Count -ne 6) {
-        throw 'Invalid embedded baseline inventory'
-    }
-    foreach ($entry in $baselineFiles.files.PSObject.Properties) {
-        Copy-PackageFile $entry.Name
-        if ((Get-FileHash -LiteralPath (Join-Path $repoRoot $entry.Name) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $entry.Value) {
-            throw "Baseline hash mismatch: $($entry.Name)"
-        }
-    }
-
     Add-Type -AssemblyName System.IO.Compression
     $zipStream = [System.IO.File]::Open(
         $stagedZip,

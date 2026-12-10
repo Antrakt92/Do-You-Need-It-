@@ -16,7 +16,7 @@ try {
     & $toolchain.Lua tests\font_catalog.lua
     if ($LASTEXITCODE -ne 0) { throw 'Font catalog regressions failed' }
     & python tests\font_assets.py
-    if ($LASTEXITCODE -ne 0) { throw 'Bundled font provenance/glyph checks failed' }
+    if ($LASTEXITCODE -ne 0) { throw 'Shared font metadata and dependency checks failed' }
     & $toolchain.Lua tests\runtime_smoke.lua
     if ($LASTEXITCODE -ne 0) {
         throw "lua5.1 tests\runtime_smoke.lua failed with exit code $LASTEXITCODE"
@@ -279,8 +279,6 @@ try {
                 "DoYouNeedIt/AntraktFontCatalog.lua",
                 "DoYouNeedIt/AntraktFontNotice.lua",
                 "DoYouNeedIt/DoYouNeedIt_FontPackUI.lua",
-                "DoYouNeedIt/fonts/AntraktUISans.ttf",
-                "DoYouNeedIt/fonts/NOTICE.txt",
                 "DoYouNeedIt/DoYouNeedIt.lua",
                 "DoYouNeedIt/libs/LibStub/LibStub.lua",
                 "DoYouNeedIt/libs/CallbackHandler-1.0/CallbackHandler-1.0.lua",
@@ -298,9 +296,8 @@ try {
                     throw "package is missing $entry"
                 }
             }
-            if (@($entries | Where-Object { $_ -match '\.(ttf|otf)$' }).Count -ne 1 -or
-                $entries -notcontains 'DoYouNeedIt/fonts/AntraktUISans.ttf') {
-                throw 'Core package must contain exactly the embedded baseline font'
+            if ($entries -match '(?i)^DoYouNeedIt/fonts/|\.(?:ttf|otf)$') {
+                throw 'Consumer packages must not include font files'
             }
             foreach ($entry in $entries) {
                 if ($entry -notmatch '^DoYouNeedIt/') {
