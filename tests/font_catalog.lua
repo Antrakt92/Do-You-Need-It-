@@ -38,6 +38,7 @@ check(Core.FontSupportsText("Interface/AddOns/DoYouNeedIt/fonts/SourceHanSansTW-
 check(Core.FontSupportsText("Interface/AddOns/DoYouNeedIt/fonts/SourceHanSansTW-Regular.otf", "Игрок 繁體中文", "zhTW"), "mixed Cyrillic and Traditional text keeps TW font")
 check(Core.GetTextGlyphRequirements("繁體中文", "zhTW")[1] == "HANT", "Han detection follows Traditional output context")
 local providerFonts = "Interface/AddOns/AntraktFonts/fonts/"
+local sharedBaseline = providerFonts .. "AntraktUISans.ttf"
 local doHyeon = providerFonts .. "DoHyeon-Regular.ttf"
 local nanumPen = providerFonts .. "NanumPenScript-Regular.ttf"
 local kosugi = providerFonts .. "KosugiMaru-Regular.ttf"
@@ -53,21 +54,21 @@ for _, text in ipairs({ "ゔ", "゙", "゚", "々", "、" }) do
 end
 for _, text in ipairs({ "ゔ", "゙", "゚" }) do
     check(not Core.FontSupportsText(kosugi, text, "enUS"), "Kosugi lacks this voiced kana glyph")
-    check(Core.FontSupportsText(Core.FontPack.baselinePath, text, "enUS"), "baseline has this voiced kana glyph")
+    check(Core.FontSupportsText(sharedBaseline, text, "enUS"), "baseline has this voiced kana glyph")
 end
 check(Core.FontSupportsText(kosugi, "々", "enUS"), "Kosugi has the ideographic iteration mark")
 check(not Core.FontSupportsText(providerFonts .. "MaShanZheng-Regular.ttf", "々", "zhCN"), "Chinese script flags do not promise every Japanese punctuation mark")
 check(not Core.FontSupportsText(dejavu, "ㄅ", "zhTW"), "Bopomofo cannot pass as Latin")
-check(not Core.FontSupportsText(Core.FontPack.baselinePath, "ㇰ", "enUS"), "baseline lacks the Katakana phonetic extension")
+check(not Core.FontSupportsText(sharedBaseline, "ㇰ", "enUS"), "baseline lacks the Katakana phonetic extension")
 check(Core.FontSupportsText(providerFonts .. "SourceHanSansTW-Regular.otf", "ㇰ", "enUS"), "Source Han has the Katakana phonetic extension")
 for _, text in ipairs({ "ゕ", "ゖ", "ヿ" }) do
-    check(not Core.FontSupportsText(Core.FontPack.baselinePath, text, "enUS"), "baseline lacks this extended kana glyph")
+    check(not Core.FontSupportsText(sharedBaseline, text, "enUS"), "baseline lacks this extended kana glyph")
     check(Core.FontSupportsText(sawarabi, text, "enUS"), "Sawarabi has this extended kana glyph")
 end
 check(not Core.FontSupportsText(kosugi, "Игрок · Another", "ruRU"), "known missing punctuation rejects a Cyrillic face")
 check(not Core.FontSupportsText(nanumPen, "한글 – 글꼴", "koKR"), "known missing punctuation rejects a Hangul face")
-check(Core.FontSupportsText(Core.FontPack.baselinePath, "한글 – 글꼴", "koKR"), "baseline supports this mixed punctuation fixture")
-check(not Core.FontSupportsText(Core.FontPack.baselinePath, "ᄀ", "koKR"), "conjoining Jamo is outside baseline coverage")
+check(Core.FontSupportsText(sharedBaseline, "한글 – 글꼴", "koKR"), "baseline supports this mixed punctuation fixture")
+check(not Core.FontSupportsText(sharedBaseline, "ᄀ", "koKR"), "conjoining Jamo is outside baseline coverage")
 check(not Core.FontSupportsText(providerFonts .. "NotoSans-Regular.ttf", "𠀀", "zhCN"), "supplementary Han cannot pass as Latin")
 check(not Core.FontSupportsText(kosugi, "\240\128\128\128", "enUS"), "malformed UTF-8 cannot promise coverage")
 local protected = "protected あ"

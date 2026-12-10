@@ -233,6 +233,7 @@ end
 function FrameMethods:SetText(text)
     self.text = text == nil and "" or tostring(text)
     if self.fontString then self.fontString:SetText(self.text) end
+    if self.frameType == "EditBox" then self:FireScript("OnTextChanged", false) end
 end
 
 function FrameMethods:GetText()

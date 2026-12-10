@@ -57,7 +57,7 @@ for _, locale in ipairs({"enUS", "ruRU", "deDE", "esES", "esMX", "frFR", "itIT",
     check(menu.points[1][1] == "BOTTOMLEFT" and menu.points[1][2] == trigger, "menu flips above a low trigger")
     check(menu.clampedToScreen, "language menu clamped")
     for _, row in ipairs(menu.buttons) do
-        local rowLocale = row.value == "auto" and "enUS" or row.value
+        local rowLocale = row.value == "auto" and locale or row.value
         check(h.env.DoYouNeedItCore.FontSupportsText(row.text:GetFont(), row.text:GetText(), rowLocale),
             "native row text has glyph coverage: " .. locale .. "/" .. row.value .. "/" .. row.text:GetText() .. "/" .. tostring(row.text:GetFont()))
         local fontBefore = row.text:GetFont()
@@ -93,6 +93,18 @@ for _, locale in ipairs({"enUS", "ruRU", "deDE", "esES", "esMX", "frFR", "itIT",
     released(h)
     h.env.DoYouNeedItFrame:Hide()
     released(h)
+end
+
+do
+    local h = Harness.new({db = {settings = {forceLocale = "zhTW"}},
+        fontSetResult = function(_, path) return path == [[Fonts\FRIZQT__.TTF]] end})
+    h:loadAddon(); h:slash("settings"); click(h.env.DoYouNeedItLanguageDropdown)
+    for _, row in ipairs(h.env.DoYouNeedItLanguagePicker.buttons) do
+        if row.value == "auto" then
+            check(row.text:GetText() == "Automatic (game language)" and row.text:GetFont() == h.env.STANDARD_TEXT_FONT,
+                "an unavailable localized font leaves a readable stock-font menu entry")
+        end
+    end
 end
 
 do

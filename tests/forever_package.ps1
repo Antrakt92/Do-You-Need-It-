@@ -8,6 +8,7 @@ function Assert-Case([bool]$Condition, [string]$Message) {
 }
 try {
     $toc = Get-Content (Join-Path $repoRoot 'DoYouNeedIt_Forever.toc') -Raw
+    Assert-Case ($toc -match '(?m)^## Dependencies: AntraktFonts\r?$') 'Forever must load Antrakt Fonts first'
     Assert-Case ($toc -match '(?m)^## Interface: 16001\r?$') 'Forever interface mismatch'
     Assert-Case ($toc -match '(?m)^## Version: ([0-9]+\.[0-9]+\.[0-9]+)\r?$') 'Missing Forever version'
     $version = $Matches[1]
@@ -24,6 +25,7 @@ try {
     $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
     try {
         $names = @($archive.Entries.FullName)
+        Assert-Case (-not ($names -match '(?i)^DoYouNeedIt/fonts/|\.(?:ttf|otf)$')) 'Forever must not package font files'
         Assert-Case ($names -ccontains 'DoYouNeedIt/DoYouNeedIt_Forever.lua') 'Forever adapter is missing'
         Assert-Case ($names -ccontains 'DoYouNeedIt/DoYouNeedIt.toc') 'Canonical install TOC is missing'
         Assert-Case ($names -cnotcontains 'DoYouNeedIt/DoYouNeedIt_Forever.toc') 'Package must expose one install TOC'

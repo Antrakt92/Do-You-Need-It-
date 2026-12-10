@@ -5,9 +5,9 @@
 ## Group: DoYouNeedIt
 ## Notes: Shows likely-tradeable gear drops and helps ask group members if they need them.
 ## Author: Antrakt92
-## Version: 1.2.4
+## Version: 2.0.0
 ## IconTexture: Interface\AddOns\DoYouNeedIt\media\icon.png
-## OptionalDeps: AntraktFonts
+## Dependencies: AntraktFonts
 ## SavedVariables: DoYouNeedItDB DoYouNeedItSelfTest
 ## X-Curse-Project-ID: 1595368
 

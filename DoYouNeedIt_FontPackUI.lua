@@ -60,6 +60,11 @@ function pack.InstallUI(addon, existing, apply, refresh)
         if partial and type(partial.Hide) == "function" then pcall(partial.Hide, partial) end
         return false
     end
+    local function applyTextFont(region, size)
+        local ambient = locale()
+        local path = addon.FontForText(Core.GetDefaultFont(), region:GetText(), ambient)
+        return addon.ApplyRegionFont(region, path, size, "")
+    end
     local function updateAction(frame)
         frame.body:SetText(guidance(addon,locale(),true))
         frame.action=pack.status=="provider-disabled" and "enable"
@@ -73,6 +78,7 @@ function pack.InstallUI(addon, existing, apply, refresh)
         elseif not(pack.snapshot.links.curseforge or pack.snapshot.links.wago or pack.snapshot.links.github)then
             frame.body:SetText(frame.body:GetText().."\n\n"..text("linkUnavailable"));frame.copy:Disable()
         else frame.copy:Enable()end
+        if not applyTextFont(frame.body, 12) then return false end
         local ok,height=pcall(function() return frame.body:GetStringHeight() end)
         if not ok then return end
         if type(issecretvalue)=="function" then
@@ -122,13 +128,11 @@ function pack.InstallUI(addon, existing, apply, refresh)
         local frame = addon.fontPackNotice
         frame.confirm, frame.suspend = confirm, suspend
         frame.title:SetText(text("title"))
-        if not addon.ApplyRegionFont(frame.title, pack.baselinePath, 15, "")
-            or not addon.ApplyRegionFont(frame.body, pack.baselinePath, 12, "") then return false end
-        updateAction(frame)
         frame.close:SetText(text("gotIt")); frame.copy:SetText(text("copyLink"))
-        if not addon.ApplyRegionFont(frame.close:GetFontString(), pack.baselinePath, 12, "")
-            or not addon.ApplyRegionFont(frame.copy:GetFontString(), pack.baselinePath, 12, "")
-            or not addon.ApplyRegionFont(frame.actionButton:GetFontString(),pack.baselinePath,12,"") then return false end
+        if updateAction(frame) == false or not applyTextFont(frame.title, 15)
+            or not applyTextFont(frame.close:GetFontString(), 12)
+            or not applyTextFont(frame.copy:GetFontString(), 12)
+            or not applyTextFont(frame.actionButton:GetFontString(), 12) then return false end
         frame.close:SetScript("OnClick", function() confirm(); frame:Hide() end)
         frame.cross:SetScript("OnClick", function() confirm(); frame:Hide() end)
         frame.copy:SetScript("OnClick", function() if copyLink() then confirm(); frame:Hide() end end)
