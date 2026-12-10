@@ -51,6 +51,7 @@ $stagingRoot = Join-Path $resolvedOutDir ("_package-" + [System.Guid]::NewGuid()
 $addonRoot = Join-Path $stagingRoot $addonName
 $zipName = if ($Flavor -eq "Forever") { "$addonName-$version-Forever-beta.zip" } else { "$addonName-$version.zip" }
 $zipPath = Join-Path $resolvedOutDir $zipName
+$stagedZip = Join-Path $stagingRoot $zipName
 
 function Copy-PackageFile {
     param(
@@ -140,13 +141,9 @@ try {
         }
     }
 
-    if (Test-Path -LiteralPath $zipPath) {
-        Remove-Item -LiteralPath $zipPath -Force
-    }
-
     Add-Type -AssemblyName System.IO.Compression
     $zipStream = [System.IO.File]::Open(
-        $zipPath,
+        $stagedZip,
         [System.IO.FileMode]::CreateNew,
         [System.IO.FileAccess]::Write,
         [System.IO.FileShare]::None
@@ -168,7 +165,7 @@ try {
                 [System.TimeSpan]::Zero
             )
             $files = @(
-                Get-ChildItem -LiteralPath $stagingRoot -Recurse -File |
+                Get-ChildItem -LiteralPath $addonRoot -Recurse -File |
                     Sort-Object { $_.FullName.Substring($stagingRoot.Length + 1) }
             )
             foreach ($file in $files) {
@@ -201,6 +198,13 @@ try {
         $zipStream.Dispose()
     }
 
+    # Keep the previous ZIP intact until the replacement has been fully written.
+    if ([System.IO.File]::Exists($zipPath)) {
+        [System.IO.File]::Replace($stagedZip, $zipPath, [NullString]::Value)
+    }
+    else {
+        [System.IO.File]::Move($stagedZip, $zipPath)
+    }
     Write-Host "Created $zipPath"
 }
 finally {

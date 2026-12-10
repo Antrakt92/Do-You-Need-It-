@@ -48,7 +48,28 @@ try {
     if (-not $failure -or -not $failure.Contains('canonical MAJOR.MINOR.PATCH')) { throw "Invalid package version was accepted: $failure" }
     $caseCount++
     Set-Content -LiteralPath $tocPath -Value $toc
-    & (Join-Path $fixture 'scripts/package.ps1') -OutDir (Join-Path $caseRoot 'valid') | Out-Null
+    $validOut = Join-Path $caseRoot 'valid'
+    & (Join-Path $fixture 'scripts/package.ps1') -OutDir $validOut | Out-Null
+    $caseCount++
+
+    $knownGood = Get-ChildItem -LiteralPath $validOut -Filter '*.zip' -File | Select-Object -First 1
+    $knownGoodHash = (Get-FileHash -LiteralPath $knownGood.FullName).Hash
+    $failure = $null
+    try {
+        & {
+            function Sort-Object { throw 'Simulated failure during ZIP creation' }
+            & (Join-Path $fixture 'scripts/package.ps1') -OutDir $validOut | Out-Null
+        }
+    } catch { $failure = $_.Exception.Message }
+    if (-not $failure -or -not $failure.Contains('Simulated failure during ZIP creation')) {
+        throw "Did not exercise the archive write failure: $failure"
+    }
+    if ((Get-FileHash -LiteralPath $knownGood.FullName).Hash -cne $knownGoodHash) {
+        throw 'A failed rebuild replaced the previous valid archive'
+    }
+    if (@(Get-ChildItem -LiteralPath $validOut -Directory).Count -ne 0) {
+        throw 'A failed rebuild left its staging directory behind'
+    }
     $caseCount++
     Write-Host "Package path checks passed ($caseCount cases)."
 } finally {
