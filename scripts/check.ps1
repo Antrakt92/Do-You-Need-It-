@@ -4,24 +4,24 @@ Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     # Tool-lock precondition: pinned Lua 5.1 tools, exact version, or a clear
     # install hint instead of a cryptic CommandNotFound later.
-    & "$PSScriptRoot\install-check-tools.ps1"
+    $toolchain = & "$PSScriptRoot\install-check-tools.ps1" -PassThru
     & .\tests\release_ref.ps1
     & .\tests\package_upload.ps1
     & .\tests\package_paths.ps1
     & .\tests\forever_package.ps1
-    & lua5.1 tests\run.lua
+    & $toolchain.Lua tests\run.lua
     if ($LASTEXITCODE -ne 0) {
         throw "lua5.1 tests\run.lua failed with exit code $LASTEXITCODE"
     }
-    & lua5.1 tests\font_catalog.lua
+    & $toolchain.Lua tests\font_catalog.lua
     if ($LASTEXITCODE -ne 0) { throw 'Font catalog regressions failed' }
     & python tests\font_assets.py
     if ($LASTEXITCODE -ne 0) { throw 'Bundled font provenance/glyph checks failed' }
-    & lua5.1 tests\runtime_smoke.lua
+    & $toolchain.Lua tests\runtime_smoke.lua
     if ($LASTEXITCODE -ne 0) {
         throw "lua5.1 tests\runtime_smoke.lua failed with exit code $LASTEXITCODE"
     }
-    & lua5.1 tests\runtime_inspect.lua
+    & $toolchain.Lua tests\runtime_inspect.lua
     if ($LASTEXITCODE -ne 0) {
         throw "lua5.1 tests\runtime_inspect.lua failed with exit code $LASTEXITCODE"
     }
@@ -32,12 +32,12 @@ try {
         'runtime_late_order.lua', 'runtime_forever.lua', 'runtime_forever_demo.lua',
         'runtime_selftest.lua', 'runtime_settings_menus.lua', 'runtime_whisper_localization.lua', 'runtime_demo.lua', 'window_layers.lua'
     )) {
-        & lua5.1 (Join-Path tests $regression)
+        & $toolchain.Lua (Join-Path tests $regression)
         if ($LASTEXITCODE -ne 0) {
             throw "lua5.1 tests\$regression failed with exit code $LASTEXITCODE"
         }
     }
-    & luac5.1 -p `
+    & $toolchain.Luac -p `
         AntraktWindowLayers.lua `
         libs\LibStub\LibStub.lua `
         libs\CallbackHandler-1.0\CallbackHandler-1.0.lua `
@@ -340,7 +340,11 @@ try {
 
     # The definition lines above are the only allowed occurrence of these
     # markers in this file; the rest of this file is scanned as well.
-    $files = git ls-files --cached --others --exclude-standard |
+    $paths = @(git -c core.quotepath=false ls-files --cached --others --exclude-standard)
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not list repository files for the public-source scan'
+    }
+    $files = $paths |
         Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
         ForEach-Object { Get-Item -LiteralPath $_ }
 

@@ -1,6 +1,7 @@
 param(
     [switch]$Install,
-    [string]$LuaPackageVersion = "5.1.5"
+    [string]$LuaPackageVersion = "5.1.5",
+    [switch]$PassThru
 )
 
 $ErrorActionPreference = "Stop"
@@ -14,7 +15,7 @@ function Resolve-Tool {
             return (Resolve-Path -LiteralPath $name).Path
         }
 
-        $command = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
+        $command = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($command) {
             return $command.Source
         }
@@ -120,3 +121,6 @@ Assert-Lua51Version -Label "lua5.1" -Path $lua -ExpectedVersion $LuaPackageVersi
 Assert-Lua51Version -Label "luac5.1" -Path $luac -ExpectedVersion $LuaPackageVersion
 
 Write-Host "Do You Need It check tools are available."
+if ($PassThru) {
+    [pscustomobject]@{ Lua = $lua; Luac = $luac }
+}
