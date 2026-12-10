@@ -46,7 +46,6 @@ local CompleteActiveInspectRequest
 local RefreshSettingsControls
 local RefreshLocalization
 local ApplyCurrentFont
-local MaybeAutoSwitchFont
 
 local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
 
@@ -440,13 +439,19 @@ local function BuildFontsList(locale)
             return
         end
         local key = Core.FontPack.Identity(path)
-        if key and not seen[key] then
-            seen[key] = true
-            fonts[#fonts + 1] = {
-                name = name,
-                path = path,
-            }
+        if not key then return end
+        local index = seen[key]
+        if index then
+            -- An unavailable bundled projection must not hide a usable registered alias.
+            if Core.SameFontPath(fonts[index].path, path) or not Core.SameFontPath(Core.FontPack.Resolve(path), path)
+                or Addon.FontAvailable(fonts[index].path) or not Addon.FontAvailable(path) then
+                return
+            end
+        else
+            index = #fonts + 1
+            seen[key] = index
         end
+        fonts[index] = { name = name, path = path }
     end
 
     for _, font in ipairs(Core.GetBundledFonts and Core.GetBundledFonts() or {}) do
@@ -537,8 +542,8 @@ end
 
 function Addon.RegionFontMatches(region, path, size, flags)
     local actual, actualSize, actualFlags = SafeCall(region.GetFont, region)
-    actualSize, size = CleanNumber(actualSize), CleanNumber(size)
-    if not actualSize or not size then return false end
+    actual, actualSize, size = CleanString(actual), CleanNumber(actualSize), CleanNumber(size)
+    if not actual or not actualSize or not size then return false end
     -- Font metrics can round-trip through client floats with tiny differences.
     local actualKey, requestedKey = Addon.FontFlagKey(actualFlags), Addon.FontFlagKey(flags)
     return Core.SameFontPath(actual, path) and math.abs(actualSize - size) <= 0.01
@@ -547,6 +552,7 @@ end
 
 function Addon.ApplyRegionFont(region, path, size, flags)
     local oldPath, oldSize, oldFlags = SafeCall(region.GetFont, region)
+    oldPath, oldSize, oldFlags = CleanString(oldPath), CleanNumber(oldSize), CleanString(oldFlags)
     local oldObject = SafeCall(region.GetFontObject, region)
     -- Keep private FontObjects, but avoid resetting unchanged regions on every
     -- loot repaint. Recheck actual state so external font changes are repaired.
@@ -582,7 +588,7 @@ function Addon.ApplyRegionFont(region, path, size, flags)
         end
     end
     if oldObject then SafeCall(region.SetFontObject, region, oldObject) end
-    if oldPath then SafeCall(region.SetFont, region, oldPath, oldSize or size, oldFlags or "") end
+    if oldPath and oldSize then SafeCall(region.SetFont, region, oldPath, oldSize, oldFlags or "") end
     SafeCall(region.SetText, region, oldText)
     return false
 end
@@ -721,11 +727,6 @@ ApplyCurrentFont = function()
             Addon.ApplyRegionFont(entry.fontString, font, size, entry.flags)
         end
     end
-end
-
-MaybeAutoSwitchFont = function()
-    -- Automatic adaptation is resolved while painting, never saved as preference.
-    return false
 end
 
 local function ExtractItemLink(message)
@@ -5717,7 +5718,6 @@ local function SetForceLocale(value)
     Addon.previewLocale = nil
     Addon.previewFont = nil
     Addon.state.settings.forceLocale = Core.NormalizeForceLocale(value)
-    MaybeAutoSwitchFont()
     Addon.state.settings = Core.NormalizeSettings(Addon.state.settings)
     SaveDB()
     ApplyCurrentFont()
@@ -7448,7 +7448,6 @@ local function Initialize()
         settings.font = Core.LocaleAwareDefaultFont(STANDARD_TEXT_FONT)
     end
     Addon.state = Core.CreateState(settings)
-    local fontChanged = MaybeAutoSwitchFont()
     Addon.state.history = Core.SnapshotHistoryForSave(
         characterDB.history,
         Addon.state.settings.maxHistoryGroups,
@@ -7495,9 +7494,6 @@ local function Initialize()
     })
     while #Addon.state.history > Addon.state.settings.maxHistoryGroups do
         table.remove(Addon.state.history)
-    end
-    if fontChanged then
-        SaveDB()
     end
     Addon.currentInstanceName = SafeInstanceName()
     BuildRoster()

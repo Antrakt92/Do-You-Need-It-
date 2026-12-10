@@ -52,6 +52,22 @@ local function query(method, ...)
     local ok, a,b,c,d,e,f = pcall(method, ...)
     if ok then return a,b,c,d,e,f end
 end
+local function character()
+    local guid = clean(query(rawget(_G, "UnitGUID"), "player"), "string")
+    if guid and #guid > 0 and #guid <= 128 and not guid:find("%c") then return guid end
+end
+local function stateFor(guid)
+    local method, modern = api("GetAddOnEnableState")
+    local state
+    if modern then state = query(method, "AntraktFonts", guid)
+    else state = query(method, guid, "AntraktFonts") end
+    state = clean(state, "number")
+    if state == 0 or state == 1 or state == 2 then return state end
+end
+local function enabledFor(guid)
+    local state = stateFor(guid)
+    return state == 1 or state == 2
+end
 function pack.RefreshMetadata()
     pack.enabledForCurrentCharacter = nil
     local existenceAPI = api("DoesAddOnExist")
@@ -78,34 +94,14 @@ function pack.RefreshMetadata()
     if loaded == true then status = "provider-incompatible"
     elseif exists == false then status = "provider-unavailable"
     elseif exists == true then
-        local method, modern = api("GetAddOnEnableState")
-        local character = clean(query(rawget(_G, "UnitGUID"), "player"), "string")
-        local enabled
-        if character and #character > 0 and #character <= 128 and not character:find("%c") then
-            if modern then enabled = query(method, "AntraktFonts", character)
-            else enabled = query(method, character, "AntraktFonts") end
-        end
-        if clean(enabled, "number") == 0 then status = "provider-disabled" end
-        if clean(enabled, "number") == 1 or clean(enabled, "number") == 2 then pack.enabledForCurrentCharacter = true end
+        local guid = character()
+        local state = guid and stateFor(guid)
+        if state == 0 then status = "provider-disabled" end
+        if state == 1 or state == 2 then pack.enabledForCurrentCharacter = true end
     end
     pack.metadataStatus = status
     if pack.synced and pack.provider == nil then pack.status = status end
     return status
-end
-local function character()
-    local guid = clean(query(rawget(_G,"UnitGUID"),"player"),"string")
-    if guid and #guid>0 and #guid<=128 and not guid:find("%c") then return guid end
-end
-local function stateFor(guid)
-    local callback, modern = api("GetAddOnEnableState")
-    local state
-    if modern then state=query(callback,"AntraktFonts",guid) else state=query(callback,guid,"AntraktFonts") end
-    state=clean(state,"number")
-    if state==0 or state==1 or state==2 then return state end
-end
-local function enabledFor(guid)
-    local state=stateFor(guid)
-    return state==1 or state==2
 end
 local function actionSafe()
     if clean(query(rawget(_G,"InCombatLockdown")),"boolean")~=false then return false end
@@ -149,7 +145,7 @@ function pack.EnableProvider()
     pack.RefreshMetadata();pack.Sync()
     if pack.status=="ready" then return "available" end
     if pack.status=="provider-not-loaded" and enabledFor(guid) and actorSafe(guid) then
-        if pcall(reload) then return "reload-requested" end
+        return pcall(reload) and "reload-requested" or "reload-required"
     end
     return "failed"
 end
@@ -162,8 +158,7 @@ function pack.ReloadProvider()
     if not actorSafe(guid) then return "blocked" end
     pack.RefreshMetadata();pack.Sync()
     if pack.status~="provider-not-loaded" or not enabledFor(guid) or not actorSafe(guid) then return "blocked" end
-    if pcall(reload) then return "reload-requested" end
-    return "failed"
+    return pcall(reload) and "reload-requested" or "reload-required"
 end
 local western = { enUS = true, deDE = true, esES = true, esMX = true, frFR = true, itIT = true, ptBR = true }
 local glyphFields = { "latin", "cyrillic", "hans", "hant", "hangul", "japanese" }

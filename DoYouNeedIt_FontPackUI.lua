@@ -48,7 +48,6 @@ function pack.InstallUI(addon, existing, apply, refresh)
             addon.fontPackNotice:Hide()
             if not addon.fontPackNotice.initialized then addon.fontPackNotice = nil end
         end
-        if addon.fontPackCopy then addon.fontPackCopy:Hide() end
     end
     local function copyLink()
         if pack.status == "ready" or pack.status == "provider-disabled" or pack.status == "provider-not-loaded" then return false end
@@ -56,14 +55,10 @@ function pack.InstallUI(addon, existing, apply, refresh)
         local url = links.curseforge or links.wago or links.github
         if type(url) ~= "string" or not url:match("^https://") then return false end
         local ok = pcall(addon.ShowDeveloperLink, url)
-        if not ok then
-            local partial = addon.linkFrame or _G.DoYouNeedItDeveloperLink
-            if partial and type(partial.Hide) == "function" then pcall(partial.Hide, partial) end
-            return false
-        end
-        if not addon.linkFrame then return false end
-        if type(addon.linkFrame.IsVisible) == "function" then return addon.linkFrame:IsVisible() == true end
-        return addon.linkFrame:IsShown() == true
+        if ok and visible(addon.linkFrame) then return true end
+        local partial = addon.linkFrame or _G.DoYouNeedItDeveloperLink
+        if partial and type(partial.Hide) == "function" then pcall(partial.Hide, partial) end
+        return false
     end
     local function updateAction(frame)
         frame.body:SetText(guidance(addon,locale(),true))
@@ -140,8 +135,7 @@ function pack.InstallUI(addon, existing, apply, refresh)
         _G.AntraktWindowLayers.Register(frame)
         frame:Show()
         _G.AntraktWindowLayers.Focus(frame)
-        if type(frame.IsVisible) == "function" then return frame:IsVisible() == true end
-        return frame:IsShown() == true
+        return visible(frame)
     end
     pack.registerNotice = function()
         local state = DoYouNeedItDB.fontPackNotice

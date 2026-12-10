@@ -31,6 +31,31 @@ local function client(flavor, options)
     return h, h.env.DoYouNeedItCore.FontPack
 end
 for _, flavor in ipairs({ "retail", "forever" }) do
+    local legacy = "Interface\\AddOns\\StatsPro\\fonts\\PT_Sans-Web-Regular.ttf"
+    local canonical = "Interface\\AddOns\\AntraktFonts\\fonts\\PT_Sans-Web-Regular.ttf"
+    for _, hasProvider in ipairs({ false, true }) do
+        local provider = hasProvider and {GetCatalog = function()
+            return {formatMajor = 1, catalogRevision = string.rep("a", 64), fonts = snapshot.fonts}
+        end} or nil
+        local h, pack = client(flavor, { fontProvider = provider,
+            lsmFonts = {{name = "Legacy PT Sans", path = legacy}} })
+        h:slash("settings")
+        h.env.DoYouNeedItFontDropdown:FireScript("OnClick", "LeftButton")
+        local selected, count = nil, 0
+        for _, row in ipairs(h.env.DoYouNeedItFontPickerContent.children) do
+            if row:IsShown() and pack.Identity(row.fontPath) == "pt-sans" then
+                selected, count = row, count + 1
+            end
+        end
+        local expected = hasProvider and canonical or legacy
+        check(count == 1 and selected.fontPath == expected,
+            "font picker keeps one usable alias, preferring a usable canonical provider path")
+        selected:FireScript("OnClick", "LeftButton")
+        check(h.env.DoYouNeedItDB.settings.font == expected, "the usable font alias can be selected")
+    end
+end
+
+for _, flavor in ipairs({ "retail", "forever" }) do
     local h, pack = client(flavor)
     local source = snapshot.fonts[1]
     local function candidate()
@@ -300,6 +325,20 @@ for _, flavor in ipairs({ "retail", "forever" }) do
     copyClient.env.DoYouNeedItFontPackNotice.copy:FireScript("OnClick")
     check(copyClient.env.DoYouNeedItDB.fontPackNotice == nil, "failed copy dialog cannot acknowledge")
     check(not copyClient.env.DoYouNeedItDeveloperLink:IsShown(), "partial copy dialog is cleaned up")
+    local originalVisible
+    copyClient.env.CreateFrame = function(kind, name, parent, template)
+        local frame = originalCreate(kind, name, parent, template)
+        if name == "DoYouNeedItDeveloperLink" then
+            originalVisible = frame.IsVisible
+            frame.IsVisible = function() error("visibility unavailable") end
+        end
+        return frame
+    end
+    local copyButton = copyClient.env.DoYouNeedItFontPackNotice.copy
+    check(pcall(copyButton.FireScript, copyButton, "OnClick"), "an unreadable copy dialog does not throw out of its click handler")
+    check(copyClient.env.DoYouNeedItDB.fontPackNotice == nil and not copyClient.env.DoYouNeedItDeveloperLink:IsShown(),
+        "an unreadable copy dialog is dismissed without acknowledging the notice")
+    copyClient.env.DoYouNeedItDeveloperLink.IsVisible = originalVisible
     copyClient.env.CreateFrame = originalCreate
     copyClient.env.DoYouNeedItFontPackNotice.copy:FireScript("OnClick")
     check(copyClient.env.DoYouNeedItDB.fontPackNotice == "acknowledged"
@@ -399,6 +438,21 @@ for _, flavor in ipairs({ "retail", "forever" }) do
     end
     actualFlags = h:secretValue("font flags")
     check(not addon.RegionFontMatches(region, pack.baselinePath, 14, ""), "secret flags cannot prove successful application")
+    local restrictedPath = pack.baselinePath:lower()
+    h.secretProxies[restrictedPath] = true
+    region.GetFont = function() return restrictedPath, 14, "" end
+    check(not addon.RegionFontMatches(region, pack.baselinePath, 14, ""),
+        "secret font path cannot prove successful application")
+    local attemptedPaths = {}
+    region.SetFont = function(_, path)
+        attemptedPaths[#attemptedPaths + 1] = path
+        return false
+    end
+    check(not addon.ApplyRegionFont(region, pack.baselinePath, 14, ""),
+        "restricted readback cannot establish that the font changed")
+    for _, path in ipairs(attemptedPaths) do
+        check(path ~= restrictedPath, "rollback does not send a restricted old path back to SetFont")
+    end
 end
 for _, flavor in ipairs({ "retail", "forever" }) do
     local updated = {}
@@ -697,6 +751,27 @@ for _,flavor in ipairs({"retail","forever"})do
         check(h.env.DoYouNeedItDB.fontPackNotice==nil and h.env.DoYouNeedItDB.settings.font=="Fonts\\ARIALN.TTF","enable never acknowledges notice or changes font preference")
         local busy,owner=h.env.AntraktFontNoticeCoordinator:RequestShow()
         check(busy and owner=="DoYouNeedIt","enable state transition retains common modal ownership")
+    end
+    do
+        local h, pack, state = actionClient(false)
+        local window = h.env.DoYouNeedItFontPackNotice
+        h.env.ReloadUI = function()
+            state.reloads = state.reloads + 1
+            error("reload unavailable")
+        end
+        window.actionButton:FireScript("OnClick")
+        check(state.enables == 1 and state.saves == 1 and state.reloads == 1,
+            "a failed reload retains the completed enable and save")
+        check(pack.actionResult == "reload-required" and window.action == "reload"
+            and window.body:GetText():find(pack.Message("enUS", "reloadRequired"), 1, true),
+            "failed reload shows truthful retry guidance for the enabled package")
+        window.actionButton:FireScript("OnClick")
+        check(state.enables == 1 and state.saves == 2 and state.reloads == 2
+            and pack.actionResult == "reload-required", "each explicit retry saves and tries reload once")
+        h.env.ReloadUI = function() state.reloads = state.reloads + 1 end
+        window.actionButton:FireScript("OnClick")
+        check(state.enables == 1 and state.saves == 3 and state.reloads == 3
+            and pack.actionResult == "reload-requested", "later successful retry still reloads without enabling again")
     end
     for _,mode in ipairs({"combat","secretCombat","secretGUID","missingGUID","missing","ready","reloadMissing","saveMissing","saveInvalid","listVisible","listHiddenParent","listUnknown","enableError","partialEnableError","unchanged","saveError","hidden"})do
         local h,pack,state,methods=actionClient(false)
