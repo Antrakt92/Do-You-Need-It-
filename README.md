@@ -206,7 +206,6 @@ See [CONTRIBUTING.md](https://github.com/Antrakt92/Do-You-Need-It-/blob/main/CON
 | Addon | What it does |
 |---|---|
 | [StatsPro](https://github.com/Antrakt92/StatsPro) | Character stats and gear HUD for Retail and Forever beta. |
-| [Dungeon Pro](https://github.com/Antrakt92/DungeonPro) | Dungeon quest preparation and navigation for Forever beta. |
 | [ApplicantScout](https://github.com/Antrakt92/ApplicantScout-Addon) | Warcraft Logs and RaiderIO for applicants and groups; Windows companion required. |
 
 ## License
