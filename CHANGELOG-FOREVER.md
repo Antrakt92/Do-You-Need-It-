@@ -1,5 +1,11 @@
 # Do You Need It? — Forever Beta
 
+## 2.0.0 - 10-Dec-2026 — Shared fonts and a smaller download
+
+- Do You Need It? now requires Antrakt Fonts to be enabled. For manual installation, install both packages for the same WoW client. Use Antrakt Fonts 1.3.0 or later for Antrakt UI Sans.
+- Use WoW's standard font by default and load additional fonts from Antrakt Fonts. Existing custom selections and favorites are preserved.
+- Use a fallback when a font cannot be loaded or lacks the required characters, including in loot names and the whisper editor.
+
 ## 1.2.3 - 10-Dec-2026 — Loot history and Demo reliability
 
 - Keep delayed drops with the correct encounter. Merge duplicate loot messages while keeping identical drops from different attempts separate.

@@ -1163,7 +1163,7 @@ assertEqual(badNumericDiagnostic.stage, "bad_numeric", "diagnostics keep safe st
 assertEqual(badNumericDiagnostic.at, nil, "diagnostics drop NaN timestamps")
 assertEqual(badNumericDiagnostic.attempt, nil, "diagnostics drop infinite counters")
 
-assertEqual(Core.VERSION, "1.2.4", "core exposes current version")
+assertEqual(Core.VERSION, "2.0.0", "core exposes current version")
 
 local function readFile(path)
     local handle = assert(io.open(path, "rb"))
@@ -1176,7 +1176,7 @@ local toc = readFile("DoYouNeedIt.toc")
 assertTruthy(toc:find("## Title: Do You Need It?", 1, true), "toc title present")
 assertEqual(toc:match("^## Interface: ([^\r\n]+)"), "120107", "toc targets only current Retail 12.1.7")
 assertEqual(toc:match("[\r\n]## AllowLoadGameType: ([^\r\n]+)"), "standard", "Retail package loads in standard Midnight")
-assertTruthy(toc:find("## Version: 1.2.4", 1, true), "toc version present")
+assertTruthy(toc:find("## Version: 2.0.0", 1, true), "toc version present")
 assertTruthy(toc:find("## IconTexture: Interface\\AddOns\\DoYouNeedIt\\media\\icon.png", 1, true), "toc addon list icon present")
 assertTruthy(toc:find("## SavedVariables: DoYouNeedItDB", 1, true), "toc saved variables present")
 assertTruthy(toc:find("DoYouNeedIt_Core.lua", 1, true), "toc loads core first")

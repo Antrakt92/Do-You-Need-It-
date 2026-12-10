@@ -79,7 +79,7 @@ Type `/dyni` to open the window. Click **Demo** to preview sample gear, then
 saved to history.
 
 For troubleshooting, `/dyni status` shows the build; the current Retail build
-reports `build=1.2.4`.
+reports `build=2.0.0`.
 
 ### Forever beta
 
@@ -147,7 +147,8 @@ New CurseForge files list [Antrakt Fonts](https://www.curseforge.com/wow/addons/
 as a required installation dependency. The app can install it alongside
 Do You Need It? when a matching build is available for your client and release
 channel. For a manual install, download the matching Retail or Forever font
-package separately and enable it in the AddOns list.
+package separately and enable it in the AddOns list. Use Antrakt Fonts 1.3.0
+or later for Antrakt UI Sans.
 
 The standard whisper follows the selected addon language. Custom messages stay as written; Reset restores the standard message for the current language. Hovering a language previews the text without changing outgoing messages.
 
