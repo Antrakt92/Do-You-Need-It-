@@ -69,8 +69,8 @@ then restart WoW or reload the interface.
 
 | Client | Download | Release history |
 |---|---|---|
-| Retail: Midnight | [Latest Retail release](https://github.com/Antrakt92/Do-You-Need-It-/releases/latest) | [Retail changelog](CHANGELOG.md) |
-| WoW Forever beta | [Forever beta release](https://www.curseforge.com/wow/addons/do-you-need-it/files/all?page=1&pageSize=20&gameVersionTypeId=88568&showAlphaFiles=hide) | [Forever changelog](CHANGELOG-FOREVER.md) |
+| Retail: Midnight | [Latest Retail release](https://github.com/Antrakt92/Do-You-Need-It-/releases/latest) | [Retail changelog](https://github.com/Antrakt92/Do-You-Need-It-/blob/main/CHANGELOG.md) |
+| WoW Forever beta | [Forever beta release](https://www.curseforge.com/wow/addons/do-you-need-it/files/all?page=1&pageSize=20&gameVersionTypeId=88568&showAlphaFiles=hide) | [Forever changelog](https://github.com/Antrakt92/Do-You-Need-It-/blob/main/CHANGELOG-FOREVER.md) |
 
 ## Try the window
 
@@ -100,7 +100,7 @@ Startup after reload, command registration, saved settings, window geometry and
 demo rendering passed the client self-check on Interface 16001. Real group loot,
 inspection timing, combat and whisper delivery still need beta coverage.
 Other Classic branches are not supported by this package. See the
-[Forever changelog](CHANGELOG-FOREVER.md) for its separate release history.
+[Forever changelog](https://github.com/Antrakt92/Do-You-Need-It-/blob/main/CHANGELOG-FOREVER.md) for its separate release history.
 
 ## Loot and comparison
 
