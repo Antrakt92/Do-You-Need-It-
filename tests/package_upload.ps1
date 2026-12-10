@@ -136,6 +136,18 @@ try {
     Assert-PackageCase 'wrong-case' 'Unexpected package entry'
     Assert-PackageCase 'traversal' 'Unexpected package entry'
     Assert-PackageCase 'duplicate-file' 'Duplicate package entry'
+    $checkReceipt = Join-Path $repoRoot 'scripts/check-curseforge-receipt.ps1'
+    & $checkReceipt -Body '{"id":123456,"status":"queued"}'
+    $caseCount++
+    foreach ($body in @('', '{', '{}', '{"id":0}', '{"id":-1}', '{"id":1.5}', '{"id":"123456"}',
+            '[{"id":123456}]', '{"ID":123456}', '{"id":0,"id":123456}')) {
+        $failure = $null
+        try { & $checkReceipt -Body $body } catch { $failure = $_.Exception.Message }
+        if (-not $failure -or -not $failure.Contains('without a valid file ID')) {
+            throw 'An ambiguous upload receipt did not fail closed'
+        }
+        $caseCount++
+    }
     Write-Host "Package upload checks passed ($caseCount cases)."
 } finally {
     if ($reference) { $reference.Dispose() }

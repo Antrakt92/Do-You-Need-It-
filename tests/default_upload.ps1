@@ -23,7 +23,15 @@ try {
     New-Item -ItemType Directory -Path (Split-Path -Parent $defaultUploadZip) -Force | Out-Null
     Set-Content -LiteralPath $defaultUploadZip -Value "stale-upload-check" -NoNewline
 
-    $uploadDryRun = & (Join-Path $fixtureRoot 'scripts/upload-curseforge.ps1') -DryRun | ConvertFrom-Json
+    # A previous native command's exit code does not describe the PowerShell rebuild.
+    $previousExitCode = $LASTEXITCODE
+    try {
+        $LASTEXITCODE = 17
+        $uploadDryRun = & (Join-Path $fixtureRoot 'scripts/upload-curseforge.ps1') -DryRun | ConvertFrom-Json
+    }
+    finally {
+        $LASTEXITCODE = $previousExitCode
+    }
     if ($uploadDryRun.ProjectId -ne 1595368) {
         throw "CurseForge upload dry run used unexpected project id: $($uploadDryRun.ProjectId)"
     }

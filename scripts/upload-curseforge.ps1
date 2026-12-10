@@ -9,7 +9,6 @@ param(
     [string]$ReleaseType = "release",
     [switch]$ManualRelease,
     [string]$ChangelogPath = "CHANGELOG.md",
-    [string]$ApiBaseUrl = "https://www.curseforge.com",
     [switch]$DryRun
 )
 
@@ -110,9 +109,6 @@ function Resolve-UploadZip {
     $zipName = if ($Flavor -eq "Forever") { "$addonName-$Version-Forever-beta.zip" } else { "$addonName-$Version.zip" }
     $defaultZip = Join-Path $repoRoot "dist\$zipName"
     & (Join-Path $repoRoot "scripts\package.ps1") -Flavor $Flavor | Write-Host
-    if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) {
-        throw "scripts\package.ps1 failed with exit code $LASTEXITCODE"
-    }
     if (-not (Test-Path -LiteralPath $defaultZip -PathType Leaf)) {
         throw "Expected package was not created: $defaultZip"
     }
@@ -213,7 +209,8 @@ if ([string]::IsNullOrWhiteSpace($token)) {
 
 if ($Flavor -eq 'Forever') {
     # Resolve the exact flavor, not merely a similarly named game version.
-    $versions = Invoke-RestMethod -Uri 'https://wow.curseforge.com/api/game/wow/versions' -Headers @{ 'X-Api-Token' = $token }
+    $versions = Invoke-RestMethod -Uri 'https://wow.curseforge.com/api/game/wow/versions' -MaximumRedirection 0 `
+        -Headers @{ 'X-Api-Token' = $token }
     $metadata.Remove('gameVersionNames')
     $metadata.gameVersions = @(Resolve-ForeverVersionId (ConvertTo-Json -InputObject @($versions) -Depth 10))
     $metadataJson = $metadata | ConvertTo-Json -Depth 10 -Compress
@@ -221,7 +218,9 @@ if ($Flavor -eq 'Forever') {
 
 Add-Type -AssemblyName System.Net.Http
 
-$client = [System.Net.Http.HttpClient]::new()
+$handler = [System.Net.Http.HttpClientHandler]::new()
+$handler.AllowAutoRedirect = $false
+$client = [System.Net.Http.HttpClient]::new($handler)
 $form = [System.Net.Http.MultipartFormDataContent]::new()
 $stream = $null
 try {
@@ -239,12 +238,13 @@ try {
     $fileContent.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse("application/zip")
     $form.Add($fileContent, "file", [System.IO.Path]::GetFileName($resolvedZipPath))
 
-    $uri = "$($ApiBaseUrl.TrimEnd('/'))/api/projects/$ProjectId/upload-file"
+    $uri = "https://www.curseforge.com/api/projects/$ProjectId/upload-file"
     $response = $client.PostAsync($uri, $form).GetAwaiter().GetResult()
     $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
     if (-not $response.IsSuccessStatusCode) {
         throw "CurseForge upload failed with HTTP $([int]$response.StatusCode) $($response.ReasonPhrase): $body"
     }
+    & (Join-Path $PSScriptRoot 'check-curseforge-receipt.ps1') -Body $body
 
     Write-Host "CurseForge upload accepted for project $ProjectId."
     Write-Output $body
