@@ -1,5 +1,12 @@
 # Do You Need It? — Forever Beta
 
+## 1.2.3 - 10-Dec-2026 — Loot history and Demo reliability
+
+- Keep delayed drops with the correct encounter. Merge duplicate loot messages while keeping identical drops from different attempts separate.
+- Keep equipment comparisons and whispers tied to the correct player when the group changes or players share a name across realms.
+- Cancel pending requests when their loot becomes hidden or ineligible, or when you leave the instance.
+- Use only complete item links in Demo, improve font fallback, and make `/dyni selftest` preserve an open Demo.
+
 ## 1.2.2 - 05-Nov-2026 — Shared font delivery correction
 
 - Correct the shared-font dependency metadata so CurseForge can accept the upload and obtain Antrakt Fonts alongside this addon.

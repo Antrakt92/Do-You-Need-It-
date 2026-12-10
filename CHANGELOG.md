@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.4 - 10-Dec-2026 — Loot history and safer requests
+
+- Keep delayed drops with the correct encounter. Merge duplicate loot messages while keeping identical drops from different attempts separate.
+- Keep equipment comparisons and whispers tied to the correct player when the group changes or players share a name across realms.
+- Cancel pending requests when their loot becomes hidden or ineligible, or when you leave the instance.
+- Improve font fallback and make `/dyni selftest` accurately report hidden rows and preserve an open Demo.
+
 ## 1.2.3 - 02-Dec-2026 — Retail 12.1.7
 
 - Update Retail compatibility for Midnight 12.1.7 and limit the Retail build to standard Midnight.
