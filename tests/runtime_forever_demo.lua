@@ -80,4 +80,19 @@ do
     end
 end
 
+do
+    local h = fresh()
+    local truncated = "|cff0070dd|Hitem:16914"
+    local missingEnd = "|Hitem:16913|h[Truncated item]"
+    local bare = "|Hitem:16916:0|h[Colorless Helmet]|h"
+    h:addItem(16914, { name = "Missing Tooltip", link = truncated, equipLoc = "INVTYPE_HEAD" })
+    h:addItem(16913, { name = "Truncated Item", link = missingEnd, equipLoc = "INVTYPE_HEAD" })
+    h:addItem(16916, { name = "Colorless Helmet", link = bare, equipLoc = "INVTYPE_HEAD" })
+    h:loadAddon(); h:slash("test"); h:runTimers(0, 100)
+    local rows = h:visibleRows()
+    check(#rows == 1, "incomplete client hyperlinks never produce Forever demo rows")
+    check(rows[1].row.itemLink == bare, "a complete colorless client hyperlink remains usable")
+    check(rows[1].row.equippedText:find(bare, 1, true), "comparison waits for valid client hyperlinks too")
+end
+
 print("Forever demo catalogue regressions passed (" .. count .. " checks).")

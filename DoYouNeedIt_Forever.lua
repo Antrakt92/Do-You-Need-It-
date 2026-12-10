@@ -32,6 +32,14 @@ local function Clean(value, kind)
     if ok and secret == false and type(value) == kind then return value end
 end
 
+local function CompleteItemLinkID(link)
+    if not link then return nil end
+    local body = link:match("^|c%x%x%x%x%x%x%x%x(.*)|r$") or link
+    local payload = body:match("^|Hitem:([^|]+)|h%[.+%]|h$")
+    if not payload then return nil end
+    return tonumber(payload:match("^(%d+)$") or payload:match("^(%d+):"))
+end
+
 function Core.RefreshForeverDemoNames()
     local requests, requested, resolved, items, comparisons = {}, {}, {}, {}, {}
     local function collect(query)
@@ -47,8 +55,7 @@ function Core.RefreshForeverDemoNames()
         if not values[1] then return end
         local name, link = Clean(values[2], "string"), Clean(values[3], "string")
         local equipLoc, classID = Clean(values[10], "string"), Clean(values[13], "number")
-        if not name or name == "" or not link or not link:find("|Hitem:", 1, true)
-            or Core.ExtractItemID(link) ~= id or not equipLoc or equipLoc == ""
+        if not name or name == "" or CompleteItemLinkID(link) ~= id or not equipLoc or equipLoc == ""
             or (classID ~= 2 and classID ~= 4) then return end
         resolved[id] = true
         items[#items + 1] = { id, name, equipLoc, link = link }
