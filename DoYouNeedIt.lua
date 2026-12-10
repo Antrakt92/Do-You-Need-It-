@@ -6779,7 +6779,8 @@ function Addon.RunSelfTest(mode)
         and CleanNumber(settings.autoDelay) ~= nil
         and CleanBoolean(settings.autoWhisper) ~= nil
 
-    local storedOk = Addon.NormalizeWindowPosition(DoYouNeedItDB and DoYouNeedItDB.windowPosition) ~= nil
+    local storedPosition = dbOk and DoYouNeedItDB.windowPosition
+    local storedOk = dbOk and (storedPosition == nil or Addon.NormalizeWindowPosition(storedPosition) ~= nil)
     local liveWidth, liveHeight = WINDOW_WIDTH, WINDOW_HEIGHT
     local livePoint, liveRelative, liveRelativePoint, liveX, liveY
     if Addon.frame then
@@ -6890,6 +6891,7 @@ function Addon.RunSelfTest(mode)
             for demoKey in pairs(Addon.pendingItems) do pendingBefore = pendingBefore + 1 end
         end
         local viewBefore, histIndexBefore, scrollBefore = Addon.selectedView, Addon.selectedHistoryIndex, Addon.rowScrollOffset
+        local demoBefore = Addon.demoRows
         local wasShown = Addon.frame and CleanBoolean(SafeCall(Addon.frame.IsShown, Addon.frame)) == true or false
         local phaseOk = pcall(function()
             CreateUI()
@@ -6950,6 +6952,7 @@ function Addon.RunSelfTest(mode)
             Addon.selectedHistoryIndex = nil
             Addon.rowScrollOffset = 0
             Addon.EnterLootMode()
+            local expectedRows = NewestRowsWindow(RowsForSelectedView())
             RefreshRows()
             Addon.frame:Show()
             demoRendered = 0
@@ -6958,12 +6961,13 @@ function Addon.RunSelfTest(mode)
                 local rowFrame = Addon.rowFrames[index]
                 if rowFrame and CleanBoolean(SafeCall(rowFrame.IsShown, rowFrame)) == true and rowFrame.row then
                     demoRendered = demoRendered + 1
+                    if rowFrame.row ~= expectedRows[index] then error("demo row mismatch") end
                     if not firstLink and rowFrame.dropLink and rowFrame.dropLink.itemLink then
                         firstLink, firstOwner = rowFrame.dropLink.itemLink, rowFrame.dropLink
                     end
                 end
             end
-            if demoRendered ~= demoBuilt then
+            if demoRendered ~= #expectedRows then
                 error("demo render mismatch")
             end
             if not Addon.frame:IsShown() then
@@ -6975,7 +6979,7 @@ function Addon.RunSelfTest(mode)
                 HideItemTooltip()
             end
         end)
-        Addon.demoRows = nil
+        Addon.demoRows = demoBefore
         Addon.selectedView = viewBefore
         Addon.selectedHistoryIndex = histIndexBefore
         Addon.rowScrollOffset = scrollBefore or 0
@@ -7000,8 +7004,9 @@ function Addon.RunSelfTest(mode)
         demoStatus = phaseOk and cleanupOk and "ok" or "failed"
         if not phaseOk then demoReason = "render-failed"
         elseif not cleanupOk then demoReason = "cleanup-failed"
+        elseif demoRendered == 0 then demoStatus, demoReason = "skipped", "quality-filters"
         else demoReason = nil end
-        demoCleaned = phaseOk and cleanupOk and Addon.demoRows == nil
+        demoCleaned = phaseOk and cleanupOk and Addon.demoRows == demoBefore
         demoUntouched = histBefore == histAfter and sessBefore == sessAfter
             and sessAllBefore == sessAllAfter and autoqBefore == autoqAfter
             and pendingBefore == pendingAfter and queueClean
@@ -7290,8 +7295,9 @@ function Addon.RunFontDiagnostics()
         text:Hide()
         local function snapshot(region)
             local face, size, flags = SafeCall(region.GetFont, region)
+            face, size, flags = CleanString(face), CleanNumber(size), CleanString(flags)
             return tostring(face and face:match("[^\\]+$") or face)
-                .. "/size=" .. (CleanNumber(size) and string.format("%.17g", size) or tostring(size))
+                .. "/size=" .. (size and string.format("%.17g", size) or "unknown")
                 .. "/same=" .. tostring(Core.SameFontPath(face, path)) .. "/flags=" .. string.format("%q", flags or "")
         end
         local ok, result = pcall(object.SetFont, object, path, 12, "")
@@ -7387,19 +7393,26 @@ local function HandleSlash(message)
             Print("debug diagnostics are off; use /dyni debug on to record diagnostics")
             return
         end
-        local diagnostics = Addon.diagnostics or {}
-        if #diagnostics == 0 then
-            Print("no diagnostics recorded yet")
-        end
-        for index = 1, math.min(5, #diagnostics) do
+        local diagnostics = type(Addon.diagnostics) == "table" and Addon.diagnostics or {}
+        local shown = 0
+        for index = 1, #diagnostics do
             local entry = diagnostics[index]
-            Print("diag " .. tostring(index) .. ": "
-                .. tostring(entry.stage or "?")
-                .. (entry.reason and (" reason=" .. tostring(entry.reason)) or "")
-                .. (entry.looter and (" looter=" .. tostring(entry.looter)) or "")
-                .. (entry.equipLoc and (" slot=" .. tostring(entry.equipLoc)) or "")
-                .. (entry.attempt and (" attempt=" .. tostring(entry.attempt)) or "")
-                .. (entry.itemLink and (" item=" .. tostring(entry.itemLink)) or ""))
+            if not IsSecret(entry) and type(entry) == "table" then
+                local reason, looter = CleanString(entry.reason), CleanString(entry.looter)
+                local equipLoc, attempt = CleanString(entry.equipLoc), CleanNumber(entry.attempt)
+                local itemLink = CleanString(entry.itemLink)
+                shown = shown + 1
+                Print("diag " .. tostring(shown) .. ": " .. (CleanString(entry.stage) or "?")
+                    .. (reason and (" reason=" .. reason) or "")
+                    .. (looter and (" looter=" .. looter) or "")
+                    .. (equipLoc and (" slot=" .. equipLoc) or "")
+                    .. (attempt and (" attempt=" .. tostring(attempt)) or "")
+                    .. (itemLink and (" item=" .. itemLink) or ""))
+                if shown == 5 then break end
+            end
+        end
+        if shown == 0 then
+            Print("no diagnostics recorded yet")
         end
     elseif command == "status" then
         local layoutWidth, layoutHeight = WINDOW_WIDTH, WINDOW_HEIGHT

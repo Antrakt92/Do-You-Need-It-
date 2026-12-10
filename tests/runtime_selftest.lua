@@ -111,6 +111,57 @@ end
 
 local tests = {}
 
+function tests.selftestRestoresAlreadyOpenDemo()
+    local h = fresh()
+    h:slash("test")
+    local before = {}
+    for index, frame in ipairs(h:visibleRows()) do
+        before[index] = frame.row
+    end
+    truthy(#before > 0, "demo has visible rows before selftest")
+    h:slash("selftest")
+    local after = h:visibleRows()
+    equal(#after, #before, "selftest preserves the already open demo")
+    for index = 1, #before do
+        equal(after[index].row, before[index], "selftest restores the prior demo row at " .. index)
+    end
+    equal(h.env.DoYouNeedItFrame.demoButton:GetText(), "Exit demo", "the existing demo stays active")
+    truthy(hasMessage(h, "cleaned=ok"), "report confirms temporary rows were cleaned up")
+end
+
+function tests.selftestReportsMalformedRootWithoutSticking()
+    local h = fresh()
+    h.env.DoYouNeedItDB = true
+    local ok = pcall(function() h:slash("selftest") end)
+    equal(ok, true, "selftest handles a non-table live database root")
+    equal(h.env.DoYouNeedItSelfTest.report.sv, false, "report detects the malformed database root")
+    h.env.DoYouNeedItDB = {}
+    h:slash("selftest")
+    truthy(h.env.DoYouNeedItSelfTest, "a subsequent selftest can complete")
+end
+
+function tests.diagKeepsUsableEntriesAfterMalformedSave()
+    local h = Harness.new({ db = {
+        settings = { debug = true },
+        diagnostics = { 7, { stage = "previous_detail", reason = "kept" }, false },
+    } })
+    h:loadAddon()
+    h:resetSideEffects()
+    local ok = pcall(function() h:slash("diag") end)
+    equal(ok, true, "debug output tolerates malformed legacy entries")
+    truthy(hasMessage(h, "previous_detail reason=kept"), "debug output preserves usable entries")
+end
+
+function tests.selftestAcceptsDefaultPositionButFlagsMalformedSavedPosition()
+    local h = fresh()
+    equal(h.env.DoYouNeedItDB.windowPosition, nil, "fresh profile uses the default position")
+    h:slash("selftest")
+    equal(h.env.DoYouNeedItSelfTest.report.geom, true, "valid default live position passes selftest")
+    h.env.DoYouNeedItDB.windowPosition = { point = "INVALID", relativePoint = "CENTER", x = 0, y = 0 }
+    h:slash("selftest")
+    equal(h.env.DoYouNeedItSelfTest.report.geom, false, "selftest still flags a malformed explicit saved position")
+end
+
 function tests.selftestSlashOpensCopyWindowAndKeepsChatSlim()
     local h = fresh()
     withPopup(h)
@@ -208,6 +259,35 @@ function tests.selftestDemoPhaseLeavesLiveStateUntouched()
     equal(#h.sentMessages, 0, "demo rows never queue whispers")
     equal(#h.timers, 0, "demo phase schedules no timers")
     equal(#h:visibleRows(), 0, "no demo row survives cleanup")
+end
+
+function tests.selftestDemoCanRenderOnAShortPage()
+    local h = Harness.new({ db = { settings = { fontSize = 24 } } })
+    h:loadAddon()
+    withPopup(h)
+    h:slash("selftest")
+    local demo = h.env.DoYouNeedItSelfTest.report.demo
+    equal(demo.status, "ok", "a valid short page is not a render failure")
+    equal(demo.rows, 4, "demo still builds every fixture")
+    equal(demo.rendered, 3, "demo checks all rows that fit on the first page")
+    equal(h.env.DoYouNeedItDB.settings.fontSize, 24, "selftest preserves the configured font size")
+end
+
+function tests.selftestDemoReportsThatQualityFiltersHideEveryRow()
+    local filters = { [0] = false, false, false, false, false, false }
+    local h = Harness.new({ db = { settings = { qualityFilters = filters } } })
+    h:loadAddon()
+    withPopup(h)
+    h:slash("selftest")
+    local demo = h.env.DoYouNeedItSelfTest.report.demo
+    equal(demo.status, "skipped", "filtering out the detached fixtures is not a render failure")
+    equal(demo.reason, "quality-filters", "report identifies why the demo has no visible rows")
+    equal(demo.rows, 4, "demo still builds every fixture")
+    equal(demo.rendered, 0, "demo respects the saved quality filters")
+    for quality = 0, 5 do
+        equal(h.env.DoYouNeedItDB.settings.qualityFilters[quality], false, "selftest preserves every saved quality filter")
+    end
+    equal(#h:visibleRows(), 0, "skipped demo does not leave any fixtures behind")
 end
 
 function tests.selftestExplainsSkippedDemoAndPreservesSettingsDraft()
