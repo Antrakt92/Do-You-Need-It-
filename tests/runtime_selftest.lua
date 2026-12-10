@@ -282,6 +282,8 @@ function tests.selftestDemoReportsThatQualityFiltersHideEveryRow()
     local demo = h.env.DoYouNeedItSelfTest.report.demo
     equal(demo.status, "skipped", "filtering out the detached fixtures is not a render failure")
     equal(demo.reason, "quality-filters", "report identifies why the demo has no visible rows")
+    equal(hasMessage(h, "demo skipped; close Settings"), false, "closing Settings does not change hidden qualities")
+    truthy(hasMessage(h, "loot quality filters hide every demo row"), "chat identifies the active quality filters")
     equal(demo.rows, 4, "demo still builds every fixture")
     equal(demo.rendered, 0, "demo respects the saved quality filters")
     for quality = 0, 5 do

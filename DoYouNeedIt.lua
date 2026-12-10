@@ -7074,7 +7074,11 @@ function Addon.RunSelfTest(mode)
         .. " scanq=" .. tostring(scanQueue) .. " inspq=" .. tostring(inspectQueue)
         .. " autoq=" .. tostring(autoQueue))
     Print("selftest: NOT checked: live loot,inspect timing,whisper delivery,roster changes (demo rows only)")
-    if demoStatus == "skipped" then Print("selftest: demo skipped; close Settings and run /dyni selftest again") end
+    if demoReason == "settings-open" then
+        Print("selftest: demo skipped; close Settings and run /dyni selftest again")
+    elseif demoReason == "quality-filters" then
+        Print("selftest: demo skipped; loot quality filters hide every demo row")
+    end
     Print("selftest: demo rows=" .. tostring(demoBuilt) .. " rendered=" .. tostring(demoRendered)
         .. " cleaned=" .. (demoCleaned and "ok" or "FAIL")
         .. " untouched=" .. (demoUntouched and "ok" or "FAIL"))
