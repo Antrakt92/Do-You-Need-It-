@@ -200,6 +200,19 @@ function pack.Validate(catalog)
             if value == nil then return nil end
             validated[field] = value
         end
+        if type(row.kana) ~= "nil" then
+            local kana = clean(row.kana, "boolean")
+            if kana == nil then return nil end
+            validated.kana = kana
+        else
+            -- Older snapshots described kana through the Japanese flag.
+            -- Match the binary before borrowing either snapshot signal.
+            local known = byID[validated.id]
+            if known and known.sha256 == validated.sha256 then
+                validated.kana = known.kana
+                if validated.kana == nil then validated.kana = known.japanese end
+            end
+        end
         if type(row.region) ~= "nil" then
             local region = clean(row.region, "string")
             if region ~= "zhCN" and region ~= "zhTW" then return nil end

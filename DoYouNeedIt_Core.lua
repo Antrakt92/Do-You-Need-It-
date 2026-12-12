@@ -1573,7 +1573,10 @@ function Core.FontSupports(fontPath, glyph, clientLocale)
         if glyph == GLYPH_HANS then return bundled.hans == true end
         if glyph == GLYPH_HANT then return bundled.hant == true end
         if glyph == GLYPH_HANGUL then return bundled.hangul == true end
-        if glyph == GLYPH_KANA then return bundled.japanese == true end
+        if glyph == GLYPH_KANA then
+            if bundled.kana ~= nil then return bundled.kana == true end
+            return bundled.japanese == true
+        end
         return false
     end
     local entry = FONT_GLYPH_SUPPORT[key]
