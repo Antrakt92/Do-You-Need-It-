@@ -9,6 +9,7 @@ try {
     & .\tests\package_upload.ps1
     & .\tests\package_paths.ps1
     & .\tests\forever_package.ps1
+    & .\tests\github_changelog.ps1
     & $toolchain.Lua tests\run.lua
     if ($LASTEXITCODE -ne 0) {
         throw "lua5.1 tests\run.lua failed with exit code $LASTEXITCODE"

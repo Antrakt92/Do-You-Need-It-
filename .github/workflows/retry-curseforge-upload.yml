@@ -131,19 +131,18 @@ jobs:
             -Tag $env:RELEASE_TAG `
             -ExpectedCommit $headCommit
 
+          $releaseData = .\scripts\upload-curseforge.ps1 `
+            -ZipPath $zipPath `
+            -DryRun | ConvertFrom-Json
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          $expectedNotes = .\.release-workflow-guards\scripts\github-release-notes.ps1 -Flavor Retail `
+            -Repository $env:GITHUB_REPOSITORY -Commit $headCommit `
+            -Notes $releaseData.Metadata.changelog -OutputPath $notesPath
+
           $releaseJson = gh release view $env:RELEASE_TAG `
             --repo $env:GITHUB_REPOSITORY `
-            --json tagName,isDraft,isPrerelease,assets 2>$null
+            --json tagName,isDraft,isPrerelease,assets,body 2>$null
           if ($LASTEXITCODE -ne 0) {
-            $releaseData = .\scripts\upload-curseforge.ps1 `
-              -ZipPath $zipPath `
-              -DryRun | ConvertFrom-Json
-            $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
-            [System.IO.File]::WriteAllText(
-              $notesPath,
-              [string]$releaseData.Metadata.changelog,
-              [System.Text.UTF8Encoding]::new($false)
-            )
             gh release create $env:RELEASE_TAG $zipPath `
               --repo $env:GITHUB_REPOSITORY `
               --verify-tag `
@@ -155,13 +154,16 @@ jobs:
             }
             $releaseJson = gh release view $env:RELEASE_TAG `
               --repo $env:GITHUB_REPOSITORY `
-              --json tagName,isDraft,isPrerelease,assets
+              --json tagName,isDraft,isPrerelease,assets,body
             if ($LASTEXITCODE -ne 0) {
               throw "GitHub draft could not be read back"
             }
           }
 
           $release = $releaseJson | ConvertFrom-Json
+          if (![string]::Equals($release.body, $expectedNotes, [StringComparison]::Ordinal)) {
+            throw "GitHub draft notes differ from the expected release history"
+          }
           if ($release.tagName -ne $env:RELEASE_TAG -or -not $release.isDraft -or $release.isPrerelease) {
             throw "Recovery requires an unpublished GitHub draft for $env:RELEASE_TAG"
           }
@@ -207,6 +209,7 @@ jobs:
           .\.release-workflow-guards\scripts\check-release-ref.ps1 `
             -Tag $env:RELEASE_TAG `
             -ExpectedCommit $headCommit
+          $expectedNotes = [IO.File]::ReadAllText((Join-Path $env:RUNNER_TEMP "release-notes.md"))
           gh release edit $env:RELEASE_TAG `
             --repo $env:GITHUB_REPOSITORY `
             --draft=false
@@ -224,6 +227,7 @@ jobs:
             $matchingAssets = @($release.assets | Where-Object { $_.name -ceq $zipName })
             if ($LASTEXITCODE -eq 0 -and
                 $release.tag_name -ceq $env:RELEASE_TAG -and
+                [string]::Equals($release.body, $expectedNotes, [StringComparison]::Ordinal) -and
                 $release.draft -is [bool] -and -not $release.draft -and
                 $release.prerelease -is [bool] -and -not $release.prerelease -and
                 $release.immutable -is [bool] -and $release.immutable -and
@@ -239,4 +243,4 @@ jobs:
             }
             Start-Sleep -Seconds 5
           } while ((Get-Date) -lt $deadline)
-          throw "Published GitHub release did not become immutable or match the exact-tag package"
+          throw "Published GitHub release did not become immutable or match the expected notes and exact-tag package"
