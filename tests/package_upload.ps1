@@ -109,6 +109,19 @@ try {
         throw 'Future work must be excluded while keeping the current release notes'
     }
     Assert-RequiredFonts $customResult $customJson
+    $indented = '  ' + $expectedChangelog
+    [IO.File]::WriteAllText($customChangelog, "# Changelog`n`n" + $indented)
+    $visible = & $upload -ZipPath $referenceZip.FullName -ChangelogPath $customChangelog -DryRun | ConvertFrom-Json
+    if (![StringComparer]::Ordinal.Equals($visible.Metadata.changelog, $indented)) {
+        throw 'An indented release must match its original source for the GitHub writer'
+    }
+    foreach ($draft in 'Unreleased', '[Unreleased]') {
+        [IO.File]::WriteAllText($customChangelog, $futureCopy + "`n## $draft`n- Not published.`n")
+        $blocked = $false
+        try { & $upload -ZipPath $referenceZip.FullName -ChangelogPath $customChangelog -DryRun | Out-Null }
+        catch { if ($_.Exception.Message -notmatch 'Unreleased') { throw }; $blocked = $true }
+        if (!$blocked) { throw 'A second draft inside release notes must stop upload' }
+    }
     $caseCount++
     $beforeHash = (Get-FileHash $referenceZip.FullName -Algorithm SHA256).Hash
     $overrideJson = & $upload -ZipPath $referenceZip.FullName -ProjectId 123456 -DryRun

@@ -13,8 +13,10 @@ $ErrorActionPreference = 'Stop'
 # and line numbers must come from the tagged checkout in the working directory.
 $path = if ($Flavor -eq 'Forever') { 'CHANGELOG-FOREVER.md' } else { 'CHANGELOG.md' }
 $source = ((Get-Content -LiteralPath $path -Raw -Encoding UTF8) -replace "`r`n?", "`n").TrimEnd() + "`n"
-$first = [regex]::Match($source, '(?m)^##[ \t]+\d+\.\d+\.\d+\b')
-if (!$first.Success -or ![string]::Equals($source.Substring($first.Index), $Notes, [StringComparison]::Ordinal)) {
+$headings = @(Get-ChangelogHeadings $source -AllowInitialDraft)
+$first = $headings[0]
+if (!$first -or $first.Groups['title'].Value -notmatch '^\d+\.\d+\.\d+\b' -or
+    ![string]::Equals($source.Substring($first.Index), $Notes, [StringComparison]::Ordinal)) {
     throw "Marketplace notes must match the complete released history in $path"
 }
 $offset = [regex]::Matches($source.Substring(0, $first.Index), '\n').Count

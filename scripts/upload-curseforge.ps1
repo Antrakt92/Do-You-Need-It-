@@ -13,6 +13,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot 'github-changelog.ps1')
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $addonName = "DoYouNeedIt"
@@ -74,16 +75,13 @@ function Get-ReleaseChangelog {
     }
 
     $text = (Get-Content -LiteralPath $resolvedPath -Raw -Encoding UTF8) -replace "`r`n?", "`n"
-    $headings = @([regex]::Matches($text, '(?m)^##[ \t]+([^\n]+)'))
-    $hasUnreleased = $headings.Count -gt 0 -and $headings[0].Groups[1].Value.Trim() -ceq 'Unreleased'
-    $firstRelease = if ($hasUnreleased) { 1 } else { 0 }
-    if ($headings.Count -le $firstRelease -or
-        $headings[$firstRelease].Groups[1].Value -notmatch "^$([regex]::Escape($Version))(\s|$)") {
+    $headings = @(Get-ChangelogHeadings $text -AllowInitialDraft)
+    if (!$headings.Count -or $headings[0].Groups['title'].Value -notmatch "^$([regex]::Escape($Version))(\s|$)") {
         throw "Top changelog release must match version $Version in $resolvedPath"
     }
     # Keep every released entry while excluding any future Unreleased copy.
-    $entryStart = $headings[$firstRelease].Index
-    return $text.Substring($entryStart).Trim() + "`n"
+    $entryStart = $headings[0].Index
+    return $text.Substring($entryStart).TrimEnd() + "`n"
 
 }
 

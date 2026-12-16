@@ -40,6 +40,12 @@ try {
         $failed = $false
         try { & $writer @params -Flavor $flavor -Notes $older } catch { $failed = $true }
         if (!$failed) { throw "$flavor accepted an incomplete marketplace history" }
+        $draft = "<!--`n## 2.0.1 - 11-Dec-2026`n-->`n"
+        $sample = "<!--`n~~~`n## 1.2.0 - 01-Dec-2026`n-->`n"
+        $notes = $today + $sample + $older.PadRight(125000, 'x') + "`n"
+        [IO.File]::WriteAllText($source, $intro + $draft + $notes)
+        $actual = & $writer @params -Flavor $flavor -Notes $notes
+        if (!$actual.Contains("-->`n`n[Continue from 09-Nov-2026]")) { throw "$flavor split a comment" }
     }
 
     $huge = $exact + "`n## 1.2.3 - 10-Dec-2026`n`n- More today.`n"
