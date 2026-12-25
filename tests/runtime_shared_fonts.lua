@@ -991,4 +991,98 @@ for _, flavor in ipairs({ "retail", "forever" }) do
         end
     end
 end
+for _, flavor in ipairs({"retail", "forever"}) do
+    local fonts, tw, cn = {}
+    for _, original in ipairs(snapshot.fonts) do
+        local face = {}
+        for field, value in pairs(original) do face[field] = value end
+        if face.region == "zhTW" then
+            face.japanese, face.kana = false, true
+            tw = face
+        elseif face.region == "zhCN" then
+            cn = face
+        end
+        fonts[#fonts + 1] = face
+    end
+    local first, second = fonts[1], fonts[2]
+    first.punctuation = { ["U+00B7"] = false, ["U+2026"] = true }
+    local provider = {GetCatalog = function()
+        return {formatMajor = 1, catalogRevision = string.rep("a", 64), fonts = fonts}
+    end}
+    local h, pack = client(flavor, {
+        fontProvider = provider,
+        db = {settings = {font = first.aliases[1], fontFavorites = {[first.aliases[1]] = true}, fontSize = 17}},
+    })
+    local core = h.env.DoYouNeedItCore
+    check(core.FontSupportsText(tw.path, "繁體かなㇰ", "zhTW"), "a TW face with kana retains mixed text without Japanese UI coverage")
+    check(not core.FontSupportsText(first.path, "Loot · Drop", "enUS"), "provider punctuation gaps override the old snapshot")
+    first.punctuation["U+00B7"] = true
+    check(not core.FontSupportsText(first.path, "Loot · Drop", "enUS"), "validated punctuation is detached")
+    local queries = 0
+    provider.SupportsText = function(id, value)
+        queries = queries + 1
+        if id == first.id and value == "Loot ↑" then return false end
+        if value == "繁體かなㇰ" then return id == cn.id or id == tw.id end
+    end
+    check(not core.FontSupportsText(first.path, "Loot ↑", "enUS"), "use exact coverage for symbols outside legacy groups")
+    check(not core.FontSupportsText(cn.path, "繁體かなㇰ", "zhTW") and core.FontSupportsText(tw.path, "繁體かなㇰ", "zhTW"),
+        "exact glyph coverage preserves Chinese region preferences")
+    local before = queries
+    check(not core.FontSupportsText(first.path, h:secretValue("restricted"), "enUS") and queries == before,
+        "never pass protected text to a font provider")
+    check(pack.Sample("|Krt1|k Игрок") == nil, "concealed names never go to an external query")
+    provider.SupportsText = function(id, value)
+        if value == "Шлем" or value == "Меч" then
+            return (value == "Шлем" and id == second.id) or (value == "Меч" and id == first.id)
+        end
+    end
+    h:slash("")
+    for index, name in ipairs({"Шлем", "Меч"}) do
+        h:fireLoot("Otherplayer", h:addItem(22200 + index, {
+            name = name, equipLoc = "INVTYPE_TRINKET", classID = 4, subclassID = 0,
+            quality = 4, bindType = 2, equippable = true, usable = true,
+        }))
+    end
+    h:runTimers(3, 70)
+    local applied = {}
+    for _, row in ipairs(h:visibleRows()) do applied[row.drop:GetText():match("|h%[(.-)%]|h")] = row.drop:GetFont() end
+    check(applied["Шлем"] == second.path and applied["Меч"] == first.path,
+        "two item links in the same script resolve independently")
+    provider.SupportsText = function() error("unsupported") end
+    check(core.FontSupportsText(tw.path, "繁體かな", "zhTW"), "failed optional methods leave legacy coverage usable")
+
+    local options
+    provider.PickerHint = function(locale) return locale .. " Shift-click" end
+    provider.OpenPicker = function(input) options = input; return true end
+    h:slash("settings")
+    local field = h.env.DoYouNeedItFontDropdown
+    field:FireScript("OnEnter")
+    check(h.env.GameTooltip:IsOwned(field) and h.env.GameTooltip:GetText() == "enUS Shift-click", "shared picker has a localized hint")
+    h.env.IsShiftKeyDown = function() return true end
+    field:FireScript("OnClick")
+    check(options and options.owner:IsVisible() and options.locale == "enUS" and options.size == 17, "shared browser uses the current settings")
+    check(not h.env.GameTooltip:IsShown() and (not h.env.DoYouNeedItFontPicker or not h.env.DoYouNeedItFontPicker:IsShown()),
+        "opening the browser leaves no tooltip or competing menu")
+    local favorites = {}
+    for _, choice in ipairs(options.choices) do
+        check(pack.Coverage(choice.path), "only catalog paths enter the shared browser")
+        favorites[choice.path] = choice.favorite
+    end
+    check(favorites[first.path] and options.selected == first.path, "an older saved alias and its star follow the current file")
+    check(h.env.DoYouNeedItDB.settings.font == first.aliases[1], "opening does not write the preference")
+    check(not options.onSelect([[Fonts\FRIZQT__.TTF]]), "an unrelated path is never committed")
+    h.env.InCombatLockdown = function() return true end
+    check(not options.onSelect(second.path), "combat blocks a late browser selection")
+    h.env.InCombatLockdown = function() return false end
+    check(options.onSelect(second.path) and h.env.DoYouNeedItDB.settings.font == second.path, "selection uses normal commit semantics")
+    check(not options.onSelect(first.path), "a completed callback cannot change the preference twice")
+    provider.OpenPicker = function() error("unavailable") end
+    field:FireScript("OnClick")
+    check(h.env.DoYouNeedItFontPicker:IsShown(), "a failed shared browser falls back to the original picker")
+    h.env.DoYouNeedItFontPicker:Hide()
+    provider.PickerHint, provider.OpenPicker = nil, nil
+    field:FireScript("OnEnter")
+    field:FireScript("OnClick")
+    check(not h.env.GameTooltip:IsShown() and h.env.DoYouNeedItFontPicker:IsShown(), "older providers keep their existing picker")
+end
 print("Shared font runtime: " .. checks .. " checks passed")

@@ -1458,7 +1458,11 @@ function Core.FontSupportsGlyphRequirements(path, requirements, locale)
     local font = bundledByPath[Core.FontPathKey(path)] or (Core.FontPack and Core.FontPack.Coverage(path))
     for _, glyph in ipairs(requirements) do
         if type(glyph) == "number" then
-            if font and FONT_TEXT_GAPS[glyph][font.id] then return false end
+            if font then
+                local covered
+                if font.punctuation then covered = font.punctuation[string.format("U+%04X", glyph)] end
+                if covered == false or (covered == nil and FONT_TEXT_GAPS[glyph][font.id]) then return false end
+            end
         elseif glyph == GLYPH_HANGUL and font and font.id == "do-hyeon" then
             -- Do Hyeon covers the Korean UI sample, but only part of modern
             -- Hangul. Keep it in the picker and use a wider face for loot.
@@ -1472,7 +1476,12 @@ end
 
 function Core.FontSupportsText(path, text, locale)
     local requirements = Core.GetTextGlyphRequirements(text, locale)
-    return requirements ~= nil and not requirements.unverified and Core.FontSupportsGlyphRequirements(path, requirements, locale)
+    if not requirements then return false end
+    if Core.FontPack then
+        local exact = Core.FontPack.ExactCoverage(path, Core.FontPack.Sample(text), locale)
+        if exact ~= nil then return exact end
+    end
+    return not requirements.unverified and Core.FontSupportsGlyphRequirements(path, requirements, locale)
 end
 
 function Core.GetLocaleLabel(key, locale)
@@ -1573,7 +1582,10 @@ function Core.FontSupports(fontPath, glyph, clientLocale)
         if glyph == GLYPH_HANS then return bundled.hans == true end
         if glyph == GLYPH_HANT then return bundled.hant == true end
         if glyph == GLYPH_HANGUL then return bundled.hangul == true end
-        if glyph == GLYPH_KANA then return bundled.japanese == true end
+        if glyph == GLYPH_KANA then
+            if bundled.kana ~= nil then return bundled.kana == true end
+            return bundled.japanese == true
+        end
         return false
     end
     local entry = FONT_GLYPH_SUPPORT[key]

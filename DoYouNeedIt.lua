@@ -624,17 +624,28 @@ function Addon.LocaleFont(path, locale)
     return nil
 end
 
-function Addon.FontForRequirements(path, requirements, locale)
+function Addon.FontForRequirements(path, requirements, locale, sample)
     if requirements then
+        local exact = Core.FontPack.ExactCoverage(path, sample, locale)
+        if exact == true and Addon.FontAvailable(path) then return path end
         -- An unverified glyph can coexist with known requirements. If it is
         -- the only one, preserve the selected face without guessing coverage.
-        if requirements.unverified and #requirements == 0 then return path or Core.GetDefaultFont() end
-        if path and Core.FontSupportsGlyphRequirements(path, requirements, locale) and Addon.FontAvailable(path) then return path end
+        if exact == nil then
+            if requirements.unverified and #requirements == 0 then return path or Core.GetDefaultFont() end
+            if path and Core.FontSupportsGlyphRequirements(path, requirements, locale) and Addon.FontAvailable(path) then return path end
+        end
+        -- Prefer a known match to an estimate when a glyph is missing.
+        local estimated
         for _, candidate in ipairs(BuildFontsList(locale)) do
-            if Core.FontSupportsGlyphRequirements(candidate.path, requirements, locale) and Addon.FontAvailable(candidate.path) then
-                return candidate.path
+            local covered = Core.FontPack.ExactCoverage(candidate.path, sample, locale)
+            if covered == true and Addon.FontAvailable(candidate.path) then return candidate.path end
+            if covered == nil and not estimated and Core.FontSupportsGlyphRequirements(candidate.path, requirements, locale)
+                and Addon.FontAvailable(candidate.path) then
+                if not sample then return candidate.path end
+                estimated = candidate.path
             end
         end
+        if estimated then return estimated end
     end
     -- When no verified face covers the string, let the client render it with
     -- its standard face without assuming coverage for unknown glyphs.
@@ -644,7 +655,8 @@ function Addon.FontForRequirements(path, requirements, locale)
 end
 
 function Addon.FontForText(path, text, locale)
-    return Addon.FontForRequirements(path, Core.GetTextGlyphRequirements(text, locale), locale)
+    local requirements = Core.GetTextGlyphRequirements(text, locale)
+    return Addon.FontForRequirements(path, requirements, locale, requirements and Core.FontPack.Sample(text))
 end
 
 local function StableSettingsFont()
@@ -714,7 +726,12 @@ ApplyCurrentFont = function()
             if entry.dynamic then
                 local text = SafeCall(entry.fontString.GetText, entry.fontString)
                 local requirements = Core.GetTextGlyphRequirements(text, locale)
-                if not requirements or requirements.unverified or #requirements > 0 then
+                local sample = requirements and Core.FontPack.Sample(text)
+                if sample then
+                    -- Names with the same script can need different glyphs.
+                    -- Never put their text in a shared cache.
+                    font = Addon.FontForRequirements(font, requirements, locale, sample)
+                elseif not requirements or requirements.unverified or #requirements > 0 then
                     -- Cache by clean requirements, never by the source string.
                     local signature = "unreadable"
                     if requirements then
@@ -5836,6 +5853,7 @@ local function SetFontPath(path)
     SaveDB()
     ApplyCurrentFont()
     RefreshSettingsControls()
+    return true
 end
 
 local function SetForceLocale(value)
@@ -6156,13 +6174,46 @@ local function ShowFontPicker()
     Addon.ShowPopupSafely(Addon.fontPickerFrame, Addon.fontPickerCatcher)
 end
 
+function Addon.OpenSharedFontPicker()
+    local pack, field = Core.FontPack, Addon.fontDropdown
+    pack.Sync()
+    local open = pack.Method("OpenPicker")
+    if not open or CleanBoolean(SafeCall(InCombatLockdown)) ~= false then return false end
+    local settings, locale, generation = Addon.state.settings, ActiveLocale(), pack.generation
+    local choices, allowed, token = {}, {}, {}
+    for _, font in ipairs(pack.rows) do
+        if Core.FontSupportsLocale(font.path, locale) and Addon.FontAvailable(font.path) then
+            choices[#choices + 1] = {path = font.path, favorite = pack.IsFavorite(settings.fontFavorites, font.path)}
+            allowed[font.path] = true
+        end
+    end
+    if #choices == 0 then return false end
+    local function selectFont(path)
+        if field.sharedSelection ~= token or not CleanString(path) or not allowed[path]
+            or not field:IsVisible() or Addon.state.settings ~= settings or ActiveLocale() ~= locale
+            or pack.generation ~= generation or pack.Method("OpenPicker") ~= open then return false end
+        if not SetFontPath(path) then return false end
+        field.sharedSelection = nil
+        return true
+    end
+    local opened = CleanBoolean(SafeCall(open, {
+        owner = Addon.settingsFrame, locale = locale, size = settings.fontSize, flags = "",
+        selected = pack.Resolve(pack.Preferred(settings)), choices = choices, onSelect = selectFont,
+    }))
+    if opened then field.sharedSelection = token end
+    return opened
+end
+
 local function ToggleFontPicker()
+    Addon.fontDropdown.sharedSelection = nil
+    if GameTooltip and CleanBoolean(SafeCall(GameTooltip.IsOwned, GameTooltip, Addon.fontDropdown)) then HideItemTooltip() end
     if Addon.fontPickerFrame and Addon.fontPickerFrame:IsShown() then
         HideFontPicker()
         return
     end
     SafeCall(CloseDropDownMenus)
     Addon.HideLanguagePicker()
+    if CleanBoolean(SafeCall(IsShiftKeyDown)) and Addon.OpenSharedFontPicker() then return end
     ShowFontPicker()
 end
 
@@ -6709,6 +6760,17 @@ CreateSettingsUI = function()
 
     frame.fontDropdown = Addon.CreateSettingsDropdown("DoYouNeedItFontDropdown", frame, ToggleFontPicker)
     frame.fontDropdown:SetPoint("TOPLEFT", frame, "TOPLEFT", SETTINGS_CONTROL_X, y - 8)
+    frame.fontDropdown:HookScript("OnEnter", function(control)
+        if Core.FontPack.Method("OpenPicker") then
+            local hint = CleanString(SafeCall(Core.FontPack.Method("PickerHint"), ActiveLocale()))
+            if hint and #hint <= 256 and not hint:find("[|%c]") then Addon.ShowTextTooltip(control, hint) end
+        end
+    end)
+    local function hideHint(control)
+        if GameTooltip and CleanBoolean(SafeCall(GameTooltip.IsOwned, GameTooltip, control)) then HideItemTooltip() end
+    end
+    frame.fontDropdown:HookScript("OnLeave", hideHint)
+    frame.fontDropdown:HookScript("OnHide", function(control) control.sharedSelection = nil; hideHint(control) end)
     Addon.fontDropdown = frame.fontDropdown
 
     y = y - 39

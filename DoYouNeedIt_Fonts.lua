@@ -174,6 +174,41 @@ local function boundedText(value, maxBytes)
     return clean(value, "string") and #value > 0 and #value <= maxBytes and not value:find("[%c\127]")
 end
 
+function pack.Method(name)
+    if pack.synced and pack.status == "ready" and plain(pack.provider)
+        and rawequal(pack.provider, rawget(_G, "AntraktFonts")) then
+        return clean(rawget(pack.provider, name), "function")
+    end
+end
+
+-- Only ordinary, bounded display text goes through the optional cmap query.
+-- Leave concealed names, textures and other compound markup to the client.
+function pack.Sample(text)
+    if not pack.Method("SupportsText") or not boundedText(text, 1024) or not text:find("[\128-\255]") then return end
+    if not text:find("|", 1, true) then return text end
+    local link = text:match("^|c%x%x%x%x%x%x%x%x(.-)|r$") or text
+    return link:match("^|Hitem:[^|]+|h%[([^|]+)%]|h$")
+end
+
+function pack.ExactCoverage(path, sample, locale)
+    if not sample then return nil end
+    local row = pack.currentByID[byPath[key(path)]]
+    if not row or not Core.SameFontPath(row.path, path) then return nil end
+    if row.region and (locale == "zhCN" or locale == "zhTW") and row.region ~= locale then return false end
+    return clean(query(pack.Method("SupportsText"), row.id, sample), "boolean")
+end
+
+local function copyCoverage(source, target)
+    target.kana = clean(rawget(source, "kana"), "boolean")
+    local map = rawget(source, "punctuation")
+    if plain(map) then
+        target.punctuation = {}
+        for _, name in ipairs({"U+00B7", "U+2013", "U+2014", "U+2026"}) do
+            target.punctuation[name] = clean(rawget(map, name), "boolean")
+        end
+    end
+end
+
 function pack.Validate(catalog)
     if not plain(catalog) or clean(catalog.formatMajor, "number") ~= 1
         or not boundedText(catalog.catalogRevision, 64) or #catalog.catalogRevision ~= 64
@@ -200,6 +235,7 @@ function pack.Validate(catalog)
             if value == nil then return nil end
             validated[field] = value
         end
+        copyCoverage(row, validated)
         if type(row.region) ~= "nil" then
             local region = clean(row.region, "string")
             if region ~= "zhCN" and region ~= "zhTW" then return nil end
@@ -231,6 +267,7 @@ local function sharedBaseline(catalog)
         if clean(row[field], "boolean") ~= expected[field] then return nil end
     end
     local baseline = copy(expected)
+    copyCoverage(row, baseline)
     baseline.path = sharedBaselinePath
     return baseline
 end
