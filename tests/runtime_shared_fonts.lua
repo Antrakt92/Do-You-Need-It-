@@ -116,6 +116,66 @@ end
 
 for _, flavor in ipairs({ "retail", "forever" }) do
     local h, pack = client(flavor)
+    local core = h.env.DoYouNeedItCore
+    local function publish(row)
+        h.env.AntraktFonts = { GetCatalog = function()
+            return { formatMajor = 1, catalogRevision = string.rep("b", 64), fonts = { row } }
+        end }
+        h:fire("ADDON_LOADED", "AntraktFonts")
+    end
+    local checkedFaces = 0
+    for _, source in ipairs(snapshot.fonts) do
+        if source.id == "source-han-sans-tw" or source.id == "source-han-serif-tw" then
+            checkedFaces = checkedFaces + 1
+            check(pack.status == "provider-unavailable" and core.FontSupportsText(source.path, "ひらがなカナ", "zhTW"),
+                "provider absent uses pinned kana coverage: " .. source.id .. " / " .. flavor)
+            for _, case in ipairs({
+                { label = "legacy", japanese = true, expected = true },
+                { label = "1.1.0", japanese = false, expected = true },
+                { label = "new positive", japanese = false, kana = true, expected = true },
+                { label = "new negative", japanese = true, kana = false, expected = false },
+                { label = "different binary", japanese = false, changedDigest = true, expected = false },
+                { label = "unknown legacy binary", japanese = true, changedDigest = true, expected = true },
+                { label = "different identity", japanese = false, changedID = true, expected = false },
+            }) do
+                local row = {}
+                for field, value in pairs(source) do row[field] = value end
+                row.japanese, row.kana = case.japanese, case.kana
+                if case.changedDigest then row.sha256 = string.rep("a", 64) end
+                if case.changedID then row.id = "unrecognized-font" end
+                publish(row)
+                check(pack.status == "ready" and core.FontSupportsText(source.path, "ひらがなカナ", "zhTW") == case.expected,
+                    "kana coverage for " .. case.label .. ": " .. source.id .. " / " .. flavor)
+                check(core.FontSupportsText(source.path, "繁體ㇰ", "zhTW") == case.expected,
+                    "mixed Traditional Chinese and extended kana: " .. case.label .. " / " .. source.id .. " / " .. flavor)
+                check(core.FontSupportsLocale(source.path, "zhTW") and not core.FontSupportsLocale(source.path, "zhCN"),
+                    "kana coverage leaves regional picker eligibility intact: " .. source.id .. " / " .. flavor)
+                check(pack.Coverage(source.path).japanese == case.japanese, "kana coverage does not change Japanese UI metadata")
+            end
+            for _, known in ipairs(pack.snapshot.fonts) do
+                if known.id == source.id then
+                    local legacyJapanese = known.japanese
+                    for _, supportsKana in ipairs({ true, false }) do
+                        known.kana, known.japanese = supportsKana, not supportsKana
+                        local row = {}
+                        for field, value in pairs(source) do row[field] = value end
+                        row.japanese, row.kana = false, nil
+                        publish(row)
+                        check(pack.status == "ready" and core.FontSupportsText(source.path, "ひらがなカナ", "zhTW") == supportsKana,
+                            "new pinned snapshot bridges an old provider: " .. source.id .. " / " .. flavor)
+                    end
+                    known.kana, known.japanese = nil, legacyJapanese
+                    break
+                end
+            end
+            h.env.AntraktFonts = nil
+            h:fire("ADDON_LOADED", "AntraktFonts")
+        end
+    end
+    check(checkedFaces == 2, "both TW faces have coverage fixtures: " .. flavor)
+end
+for _, flavor in ipairs({ "retail", "forever" }) do
+    local h, pack = client(flavor)
     local source = snapshot.fonts[1]
     local function candidate()
         local row = {}
@@ -138,6 +198,8 @@ for _, flavor in ipairs({ "retail", "forever" }) do
         function(_, row) row.name = "Font\nName" end,
         function(_, row) row.latinLocales = {ruRU = true} end,
         function(_, row) row.latinLocales = {enUS = false} end,
+        function(_, row) row.kana = "true" end,
+        function(_, row) row.kana = h:secretValue("provider kana coverage") end,
     }) do
         local catalog, row = candidate()
         corrupt(catalog, row)
